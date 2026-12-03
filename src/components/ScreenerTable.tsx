@@ -28,10 +28,57 @@ export interface Row {
   screen: { label: string; state: StepState }[]
   growth: { label: string; state: StepState }[]
   missing: boolean
+  report: {
+    latest: string | null
+    latestIndex: number | null
+    frequency: 'quarterly' | 'semi' | null
+    state: 'current' | 'awaiting' | 'late' | 'none'
+    expected: string | null
+    pending: { period: string; deadline: string } | null
+  }
+}
+
+export interface Season {
+  expected: { period: string; deadline: string } | null
+  pending: { period: string; deadline: string } | null
+  semiNext: { period: string; deadline: string }
+}
+
+type RepFilter = 'any' | 'current' | 'late' | 'awaiting' | 'semi'
+
+const SEMI_NOTE = 'מדווחת פעמיים בשנה: דוח חצי-שנתי (מופיע כ-Q2) ודוח שנתי (Q4). לא מפרסמת דוחות לרבעון 1 ו-3.'
+
+function ReportCell({ r }: { r: Row['report'] }) {
+  if (!r.latest) return <span className="rep none">אין דוחות</span>
+  const title = [
+    r.state === 'current' ? 'פרסמה את הדוח האחרון שהיה אמור לצאת' : '',
+    r.state === 'late' && r.expected ? `חסר הדוח של ${r.expected}, שהיה אמור להתפרסם כבר` : '',
+    r.state === 'awaiting' && r.pending ? `הדוח של ${r.pending.period} צפוי עד ${r.pending.deadline}` : '',
+    r.frequency === 'semi' ? SEMI_NOTE : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+  return (
+    <span className={`rep ${r.state}`} title={title}>
+      <i aria-hidden="true" />
+      <b className="num">{shortPeriod(r.latest)}</b>
+      {r.state === 'late' && r.expected && (
+        <small>
+          חסר <span className="num">{shortPeriod(r.expected)}</span>
+        </small>
+      )}
+      {r.state === 'awaiting' && r.pending && (
+        <small>
+          <span className="num">{shortPeriod(r.pending.period)}</span> עד <span className="num">{r.pending.deadline}</span>
+        </small>
+      )}
+      {r.frequency === 'semi' && <em>חצי-שנתית</em>}
+    </span>
+  )
 }
 
 type Tab = 'buy' | 'pass' | 'all' | 'mine'
-type SortKey = 'rank' | 'name' | 'potential' | 'profitGrowth' | 'revenueGrowth' | 'gap' | 'equityRatio' | 'pe' | 'marketCap' | 'm12'
+type SortKey = 'rank' | 'report' | 'name' | 'potential' | 'profitGrowth' | 'revenueGrowth' | 'gap' | 'equityRatio' | 'pe' | 'marketCap' | 'm12'
 
 function Ribbon({ row }: { row: Row }) {
   const all = [...row.screen, ...row.growth]
@@ -65,11 +112,12 @@ function GapBand({ gap }: { gap: number | null }) {
 
 const signed = (v: number | null) => <span className={`num${v != null && v < 0 ? ' neg' : ''}`}>{pct(v)}</span>
 
-export function ScreenerTable({ rows }: { rows: Row[] }) {
+export function ScreenerTable({ rows, season }: { rows: Row[]; season: Season }) {
   const router = useRouter()
   const { marks, toggle } = useMarks()
   const [tab, setTab] = useState<Tab>('buy')
   const [q, setQ] = useState('')
+  const [rep, setRep] = useState<RepFilter>('any')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'rank', dir: 1 })
 
   const counts = {
@@ -84,13 +132,14 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
     let out = rows.filter((r) =>
       tab === 'buy' ? r.buy : tab === 'pass' ? r.passes : tab === 'mine' ? marks.has(r.id) : true,
     )
+    if (rep !== 'any') out = out.filter((r) => (rep === 'semi' ? r.report.frequency === 'semi' : r.report.state === rep))
     if (needle) out = out.filter((r) => r.name.includes(needle) || String(r.id).includes(needle))
     if (sort.key !== 'rank') {
       const k = sort.key
       out = [...out].sort((a, b) => {
         if (k === 'name') return a.name.localeCompare(b.name, 'he') * sort.dir
-        const av = a[k] as number | null
-        const bv = b[k] as number | null
+        const av = (k === 'report' ? a.report.latestIndex : a[k]) as number | null
+        const bv = (k === 'report' ? b.report.latestIndex : b[k]) as number | null
         if (av == null && bv == null) return 0
         if (av == null) return 1
         if (bv == null) return -1
@@ -98,7 +147,22 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
       })
     }
     return out
-  }, [rows, tab, q, sort, marks])
+  }, [rows, tab, q, sort, marks, rep])
+
+  const repCounts: Record<RepFilter, number> = {
+    any: rows.length,
+    current: rows.filter((r) => r.report.state === 'current').length,
+    late: rows.filter((r) => r.report.state === 'late').length,
+    awaiting: rows.filter((r) => r.report.state === 'awaiting').length,
+    semi: rows.filter((r) => r.report.frequency === 'semi').length,
+  }
+  const repChips: { id: RepFilter; label: string }[] = [
+    { id: 'any', label: 'כל הדוחות' },
+    { id: 'current', label: 'מעודכנות' },
+    { id: 'late', label: 'חסר דוח' },
+    ...(repCounts.awaiting ? [{ id: 'awaiting' as const, label: 'ממתינות לדוח' }] : []),
+    { id: 'semi', label: 'חצי-שנתיות' },
+  ]
 
   const th = (key: SortKey, label: string, opts: { end?: boolean; first?: 1 | -1; wide?: boolean } = {}) => {
     const active = sort.key === key
@@ -157,12 +221,43 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
         </span>
       </div>
 
+      <div className="season">
+        <p>
+          {season.expected && (
+            <>
+              דוחות <span className="num">{season.expected.period}</span> היו אמורים להתפרסם עד{' '}
+              <span className="num">{season.expected.deadline}</span>.{' '}
+            </>
+          )}
+          {season.pending && (
+            <>
+              דוחות <span className="num">{season.pending.period}</span> מתפרסמים עכשיו, עד{' '}
+              <span className="num">{season.pending.deadline}</span>.{' '}
+            </>
+          )}
+          <span title={SEMI_NOTE}>
+            מדווחות חצי-שנתי: הדוח הבא <span className="num">{season.semiNext.period}</span> עד{' '}
+            <span className="num">{season.semiNext.deadline}</span>, בלי Q1 ו-Q3.
+          </span>
+        </p>
+        <div className="chips" role="group" aria-label="סינון לפי דוחות">
+          {repChips.map((c) => (
+            <button key={c.id} type="button" aria-pressed={rep === c.id} onClick={() => setRep(c.id)} className={`chip ${c.id}`}>
+              {c.id !== 'any' && <i aria-hidden="true" />}
+              {c.label}
+              <span className="num">{repCounts[c.id]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="tablewrap">
         <table className="screen">
           <thead>
             <tr>
               <th><span><span className="sr">סימון</span></span></th>
               {th('name', 'מניה', { first: 1 })}
+              {th('report', 'דוח אחרון', { wide: true })}
               <th><span>שלבים</span></th>
               {th('potential', 'פוטנציאל', { end: true })}
               {th('profitGrowth', 'שינוי ברווח', { end: true, wide: true })}
@@ -173,7 +268,6 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
               {th('marketCap', 'שווי שוק', { end: true, wide: true })}
               <th className="r w"><span>שער</span></th>
               {th('m12', '12 חודשים', { end: true, wide: true })}
-              <th className="w"><span>רבעון</span></th>
             </tr>
           </thead>
           <tbody>
@@ -196,6 +290,12 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
                 <td className="name">
                   <Link href={`/stock/${r.id}`}>{r.name}</Link>
                   <small className="num">{r.id}</small>
+                  <span className="phone-rep">
+                    <ReportCell r={r.report} />
+                  </span>
+                </td>
+                <td className="w">
+                  <ReportCell r={r.report} />
                 </td>
                 <td>{r.missing ? <span style={{ color: 'var(--shadow)', fontSize: 13 }}>אין דוחות</span> : <Ribbon row={r} />}</td>
                 <td className="r">{r.potential == null ? <span className="num">—</span> : <span className={`pot num${r.potential < 0 ? ' neg' : ''}`}>{pct(r.potential)}</span>}</td>
@@ -207,7 +307,6 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
                 <td className="r w"><span className="num">{money(r.marketCap)}</span></td>
                 <td className="r w"><span className="num">{price(r.price)}</span></td>
                 <td className="r w"><span className={`num${r.m12 != null && r.m12 < 0 ? ' neg' : ''}`}>{pctRaw(r.m12)}</span></td>
-                <td className="w"><span className="num">{shortPeriod(r.latest)}</span></td>
               </tr>
             ))}
           </tbody>

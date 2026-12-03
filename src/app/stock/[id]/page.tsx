@@ -6,6 +6,77 @@ import { growthSteps, screenSteps, type Step } from '@/lib/steps'
 import { money, num, pct, pctRaw, price, thousands } from '@/lib/format'
 import type { FinancialPeriod } from '@/lib/types'
 import { MarkButton } from '@/components/MarkButton'
+import { deadline, nextReport, qIndex, reportStatus, type ReportStatus } from '@/lib/reporting'
+import { shortDate } from '@/lib/format'
+
+function ReportCalendar({ quarters, status, at }: { quarters: FinancialPeriod[]; status: ReportStatus; at: Date }) {
+  const known = new Set(quarters.map((q) => qIndex(q.period)))
+  const idxs = [...known].filter((x): x is number => x != null)
+  if (idxs.length === 0 || !status.frequency) return null
+  const semi = status.frequency === 'semi'
+  const oldest = Math.min(...idxs)
+  const nowIdx = at.getUTCFullYear() * 4 + Math.floor(at.getUTCMonth() / 3) + 1
+  const expected = status.expected ? qIndex(status.expected)! : -1
+  const pending = status.pending ? qIndex(status.pending.period)! : -1
+  const firstYear = Math.floor((oldest - 1) / 4)
+  const lastYear = Math.floor((nowIdx - 1) / 4)
+  const years = Array.from({ length: lastYear - firstYear + 1 }, (_, i) => lastYear - i)
+
+  const cell = (year: number, q: number) => {
+    const i = year * 4 + q
+    if (known.has(i)) return { cls: 'lit', text: `Q${q}`, title: `פורסם דוח ${semi && q === 2 ? 'חצי-שנתי' : semi && q === 4 ? 'שנתי' : `רבעון ${q}`}` }
+    if (semi && (q === 1 || q === 3)) return { cls: 'skip', text: '—', title: 'חברה חצי-שנתית: אין דוח לרבעון הזה' }
+    // a gap between two half-year reports (Q4 → Q2 or Q2 → Q4) was a half-yearly period, even if the company reports quarterly now
+    const before = Math.max(-Infinity, ...idxs.filter((k) => k < i))
+    const after = Math.min(Infinity, ...idxs.filter((k) => k > i))
+    if (after - before === 2 && before % 4 !== 1 && before % 4 !== 3 && (q === 1 || q === 3))
+      return { cls: 'skip', text: '—', title: 'באותה תקופה החברה דיווחה חצי-שנתי' }
+    if (i === pending) return { cls: 'pending', text: `עד ${shortDate(deadline(i).toISOString())}`, title: 'הרבעון נגמר, הדוח צפוי עד המועד' }
+    if (i > nowIdx || (i === nowIdx && i !== pending)) return { cls: 'future', text: '', title: 'הרבעון עוד לא נגמר' }
+    if (i < oldest) return { cls: 'unknown', text: '', title: 'לפני הנתונים שיש בביזפורטל' }
+    if (i <= expected) return { cls: 'missing', text: 'חסר', title: 'המועד עבר והדוח לא מופיע בביזפורטל' }
+    return { cls: 'future', text: '', title: '' }
+  }
+  const next = nextReport(at, status.frequency)
+
+  return (
+    <section aria-labelledby="cal-h" style={{ marginBottom: 28 }}>
+      <h2 className="sec" id="cal-h">דוחות</h2>
+      <p className="note" style={{ marginTop: 0, marginBottom: 10 }}>
+        {semi
+          ? 'מדווחת פעמיים בשנה: דוח חצי-שנתי (מופיע כ-Q2) ודוח שנתי (Q4). אין לצפות לדוחות של רבעון 1 ו-3.'
+          : 'מדווחת כל רבעון.'}{' '}
+        דוח אחרון: <b className="num">{status.latest}</b>.{' '}
+        {status.state === 'late' && status.expected ? (
+          <span className="neg">חסר הדוח של <span className="num">{status.expected}</span>, שהמועד שלו עבר.</span>
+        ) : (
+          <>
+            הדוח הבא: <span className="num">{next.period}</span> עד <span className="num">{shortDate(next.deadline.toISOString(), true)}</span>.
+          </>
+        )}
+      </p>
+      <div className="cal" role="table" aria-label="לוח דיווחים">
+        <span />
+        {[1, 2, 3, 4].map((q) => (
+          <span key={q} className="h num">Q{q}</span>
+        ))}
+        {years.map((y) => (
+          <div key={y} style={{ display: 'contents' }} role="row">
+            <span className="y num">{y}</span>
+            {[1, 2, 3, 4].map((q) => {
+              const c = cell(y, q)
+              return (
+                <span key={q} className={`c ${c.cls}`} title={c.title} role="cell" aria-label={`Q${q}/${y}: ${c.title}`}>
+                  {c.text}
+                </span>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +112,9 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
   const s = snap?.stocks.find((x) => String(x.id) === id)
   if (!snap || !s) notFound()
   const r = screenStock(s)
+  const at = new Date(snap.takenAt)
+  const rep = reportStatus(s.quarters, at)
+  const semi = rep.frequency === 'semi'
   const steps = screenSteps(r, s.pe)
   const growth = growthSteps(r)
 
@@ -109,7 +183,7 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
               <li key={st.no}>
                 <span className="no num">{st.no}</span>
                 <span className="what"><b>{st.label}</b><span>{st.rule}</span></span>
-                <span className="val">{value(st)}</span>
+                <span className="val">{semi && st.value == null && st.no !== 1 && st.no !== 2 ? <span style={{ color: 'var(--shadow)', fontSize: 13 }}>{st.no === 4 ? 'אין 4 רבעונים (חצי-שנתית)' : 'לא מחושב (חצי-שנתית)'}</span> : value(st)}</span>
                 <Tick state={st.state} />
               </li>
             ))}
@@ -118,7 +192,7 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
               <li key={st.no}>
                 <span className="no num">{st.no}</span>
                 <span className="what"><b>{st.label}</b><span>{st.rule}</span></span>
-                <span className="val">{value(st)}</span>
+                <span className="val">{semi && st.value == null && st.no !== 1 && st.no !== 2 ? <span style={{ color: 'var(--shadow)', fontSize: 13 }}>{st.no === 4 ? 'אין 4 רבעונים (חצי-שנתית)' : 'לא מחושב (חצי-שנתית)'}</span> : value(st)}</span>
                 <Tick state={st.state} />
               </li>
             ))}
@@ -127,12 +201,14 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
             {r.mode === 'q4'
               ? 'לקנות כשהסינון עובר וכל ארבעת השינויים חיוביים.'
               : 'לקנות כשהסינון עובר ושלבים 7, 9 ו-10 חיוביים.'}{' '}
+            {semi && 'השיטה בנויה על 4 רבעונים, ולכן חברה חצי-שנתית לא עוברת את שלבים 4 ו-5. '}
             <Link href="/method">איך מחושב כל שלב</Link>
           </p>
         </section>
 
         <section aria-labelledby="q-h">
-          <h2 className="sec" id="q-h">רבעונים</h2>
+          <ReportCalendar quarters={s.quarters} status={rep} at={at} />
+          <h2 className="sec" id="q-h">{semi ? 'חצאי שנה ורבעונים' : 'רבעונים'}</h2>
           {s.quarters.length === 0 ? (
             <p className="note">אין דוחות רבעוניים בביזפורטל למניה הזו.</p>
           ) : (
@@ -140,6 +216,7 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
               {s.quarters.map((q) => (
                 <div className="plate" key={q.period}>
                   <h3 className="num">{q.period}</h3>
+                  {semi && <span className="note" style={{ margin: 0, display: 'block' }}>{q.period.startsWith('Q2') ? 'חצי שנה ראשון' : q.period.startsWith('Q4') ? 'סוף שנה (מאזן)' : ''}</span>}
                   {METRICS.map((m) => {
                     const v = q[m.key]
                     return (

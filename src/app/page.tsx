@@ -1,7 +1,9 @@
 import { getSnapshot } from '@/lib/store'
 import { screenAll } from '@/lib/screen'
 import { ribbon } from '@/lib/steps'
-import { ScreenerTable, type Row } from '@/components/ScreenerTable'
+import { ScreenerTable, type Row, type Season } from '@/components/ScreenerTable'
+import { nextReport, qLabel, reportStatus, season as seasonOf, deadline } from '@/lib/reporting'
+import { shortDate } from '@/lib/format'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,10 +18,20 @@ export default async function Home() {
     )
   }
 
+  const at = new Date(snap.takenAt)
   const screened = screenAll(snap.stocks)
   const rows: Row[] = screened.map(({ stock: s, result: r }) => {
     const rib = ribbon(r, s.pe)
+    const rep = reportStatus(s.quarters, at)
     return {
+      report: {
+        latest: rep.latest,
+        latestIndex: rep.latestIndex,
+        frequency: rep.frequency,
+        state: rep.state,
+        expected: rep.expected,
+        pending: rep.pending ? { period: rep.pending.period, deadline: shortDate(rep.pending.deadline) } : null,
+      },
       id: s.id,
       name: s.name,
       price: s.price,
@@ -42,6 +54,14 @@ export default async function Home() {
       missing: !!s.error || s.quarters.length === 0,
     }
   })
+
+  const q = seasonOf(at, 'quarterly')
+  const semiNext = nextReport(at, 'semi')
+  const seasonInfo: Season = {
+    expected: q.expected == null ? null : { period: qLabel(q.expected), deadline: shortDate(deadline(q.expected).toISOString()) },
+    pending: q.pending == null ? null : { period: qLabel(q.pending), deadline: shortDate(deadline(q.pending).toISOString()) },
+    semiNext: { period: semiNext.period, deadline: shortDate(semiNext.deadline.toISOString()) },
+  }
 
   const funnel = {
     total: rows.length,
@@ -66,7 +86,7 @@ export default async function Home() {
           <div className="end"><b className="num">{funnel.buy}</b>לקנות</div>
         </div>
       </div>
-      <ScreenerTable rows={rows} />
+      <ScreenerTable rows={rows} season={seasonInfo} />
     </>
   )
 }

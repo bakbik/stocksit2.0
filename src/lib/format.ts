@@ -53,6 +53,12 @@ export function shortPeriod(p: string | null): string {
 }
 
 const TZ = 'Asia/Jerusalem'
+/** "30.11" style day.month, Israel time */
+export function shortDate(iso: string, withYear = false): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: TZ, day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(new Date(iso))
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  return withYear ? `${get('day')}.${get('month')}.${get('year')}` : `${get('day')}.${get('month')}`
+}
 export function stamp(iso: string): string {
   const d = new Date(iso)
   const date = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, day: 'numeric', month: 'numeric', year: 'numeric' }).format(d)
