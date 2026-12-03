@@ -7,7 +7,7 @@ Daily screen of the Tel Aviv Yeter index (מדד יתר) by the method in
 - `/stock/<id>` — every step of the method with its number, plus the quarters and years
 - `/method` — the method in words, and where it differs from the sheet
 - `/api/export` — CSV in the old `stocking_biz.py` Excel layout plus the screening columns
-- `/api/refresh` — scrape Bizportal and store a snapshot (Vercel Cron, daily 16:00 UTC)
+- `/api/refresh` — scrape Bizportal and store a snapshot (Vercel Cron, daily 20:00 UTC = 22:00 Israel winter / 23:00 summer, after Bizportal's evening P/E updates)
 
 ## How it works
 
