@@ -1,37 +1,25 @@
 {
   "name": "stocksit2.0",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "prisma db push && prisma generate && next build",
+    "dev": "node --use-system-ca node_modules/next/dist/bin/next dev",
+    "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:push": "prisma db push",
-    "db:seed": "tsx prisma/seed.ts"
+    "test": "tsx --test src/lib/*.test.ts",
+    "refresh": "node --use-system-ca --env-file-if-exists=.env --import tsx scripts/refresh.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.0.0",
     "cheerio": "^1.2.0",
-    "clsx": "^2.1.1",
-    "date-fns": "^4.1.0",
-    "dotenv": "^17.2.4",
-    "lucide-react": "^0.563.0",
     "next": "16.1.6",
-    "node-cron": "^4.2.1",
-    "nodemailer": "^8.0.1",
-    "prisma": "^6.0.0",
+    "postgres": "^3.4.7",
     "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "recharts": "^3.7.0",
-    "tailwind-merge": "^3.4.0",
-    "yahoo-finance2": "^3.13.0"
+    "react-dom": "19.2.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
-    "@types/node-cron": "^3.0.11",
-    "@types/nodemailer": "^7.0.9",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

@@ -1,40 +1,35 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# מניות היתר · Yeter screener
 
-## Getting Started
+Daily screen of the Tel Aviv Yeter index (מדד יתר) by the method in
+`reference_data/פעולות בגיליון מניות היתר*.xlsx`. Live at https://stocks.ben-moshe.org.
 
-First, run the development server:
+- `/` — buy list ranked by potential, everything that passes the screen, or all 426 stocks
+- `/stock/<id>` — every step of the method with its number, plus the quarters and years
+- `/method` — the method in words, and where it differs from the sheet
+- `/api/export` — CSV in the old `stocking_biz.py` Excel layout plus the screening columns
+- `/api/refresh` — scrape Bizportal and store a snapshot (Vercel Cron, daily 16:00 UTC)
 
-```bash
-# Recommended: Use the helper script (sets PATH for local Node tools)
-./dev.cmd
+## How it works
 
-# Or manually (if you have the local tools path):
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+`src/lib/bizportal.ts` scrapes Bizportal over plain HTTP (no browser), 10 stocks at a time,
+about a minute for the whole index. `src/lib/screen.ts` is the Excel method as code;
+`src/lib/screen.test.ts` checks it against the sheet's own formulas. Each refresh is stored
+as one JSON snapshot (`src/lib/store.ts`): Postgres table `yeter_snapshots` when
+`DATABASE_URL` is a postgres URL, otherwise files in `.data/snapshots/`. 180 days are kept.
+
+## Run locally
+
+```
+npm install
+npm run refresh      # scrape once into .data/snapshots
+npm run dev          # http://localhost:3000
+npm test
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`npm run dev` and `npm run refresh` use the Windows certificate store, because antivirus
+HTTPS scanning (Avast Web Shield) re-signs sites with a root that only Windows trusts.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment (Vercel)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `DATABASE_URL` — Postgres connection string
+- `CRON_SECRET` — optional; when set, `/api/refresh` only answers Vercel Cron
