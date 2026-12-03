@@ -1,9 +1,11 @@
 'use client'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { money, num, pct, pctRaw, price, shortPeriod } from '@/lib/format'
 import type { StepState } from '@/lib/steps'
+import { useMarks } from '@/lib/marks'
+import { MarkCircle } from './MarkButton'
 
 export interface Row {
   id: number
@@ -30,28 +32,6 @@ export interface Row {
 
 type Tab = 'buy' | 'pass' | 'all' | 'mine'
 type SortKey = 'rank' | 'name' | 'potential' | 'profitGrowth' | 'revenueGrowth' | 'gap' | 'equityRatio' | 'pe' | 'marketCap' | 'm12'
-
-const MARKS_KEY = 'yeter.marks'
-
-function useMarks() {
-  const [marks, setMarks] = useState<Set<number>>(new Set())
-  useEffect(() => {
-    try {
-      setMarks(new Set(JSON.parse(localStorage.getItem(MARKS_KEY) ?? '[]')))
-    } catch {}
-  }, [])
-  const toggle = (id: number) =>
-    setMarks((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      try {
-        localStorage.setItem(MARKS_KEY, JSON.stringify([...next]))
-      } catch {}
-      return next
-    })
-  return { marks, toggle }
-}
 
 function Ribbon({ row }: { row: Row }) {
   const all = [...row.screen, ...row.growth]
@@ -178,7 +158,7 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
       </div>
 
       <div className="tablewrap">
-        <table className="grid">
+        <table className="screen">
           <thead>
             <tr>
               <th><span><span className="sr">סימון</span></span></th>
@@ -210,9 +190,7 @@ export function ScreenerTable({ rows }: { rows: Row[] }) {
                     aria-label={marks.has(r.id) ? `הסר סימון מ${r.name}` : `סמן את ${r.name}`}
                     onClick={() => toggle(r.id)}
                   >
-                    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                      <circle cx="9" cy="9" r="6.5" fill={marks.has(r.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.6" />
-                    </svg>
+                    <MarkCircle on={marks.has(r.id)} />
                   </button>
                 </td>
                 <td className="name">

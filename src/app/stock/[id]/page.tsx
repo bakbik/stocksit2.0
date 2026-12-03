@@ -5,6 +5,7 @@ import { screenStock } from '@/lib/screen'
 import { growthSteps, screenSteps, type Step } from '@/lib/steps'
 import { money, num, pct, pctRaw, price, thousands } from '@/lib/format'
 import type { FinancialPeriod } from '@/lib/types'
+import { MarkButton } from '@/components/MarkButton'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,7 +49,13 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
     METRICS.map((m) => [m.key, Math.max(1, ...s.quarters.map((q) => Math.abs(q[m.key] ?? 0)))]),
   ) as Record<string, number>
 
-  const verdict = r.buy ? ['buy', 'לקנות'] : r.passes ? ['pass', 'עוברת סינון, לא כל שלבי הצמיחה חיוביים'] : ['', 'לא עוברת סינון']
+  const checks = [...steps, ...growth].filter((x) => x.state)
+  const screenChecks = steps.filter((x) => x.state).length
+  const verdict = r.buy
+    ? ['buy', 'לקנות', '']
+    : r.passes
+      ? ['pass', 'עוברת סינון', 'לא כל שלבי הצמיחה חיוביים']
+      : ['', 'לא עוברת סינון', '']
 
   return (
     <>
@@ -60,11 +67,26 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
       </Link>
 
       <div className="sh">
-        <div>
+        <div className="sh-title">
           <h1>{s.name}</h1>
-          <span className="num" style={{ color: 'var(--shadow)', fontSize: 14 }}>נייר {s.id}</span>
+          <div className="row">
+            <span className="num" style={{ color: 'var(--shadow)', fontSize: 14 }}>נייר {s.id}</span>
+            <MarkButton id={s.id} name={s.name} />
+          </div>
         </div>
-        <span className={`verdict ${verdict[0]}`}>{verdict[1]}</span>
+        <div className="verdict-block">
+          <span className="bigribbon" role="img" aria-label={checks.map((c) => `שלב ${c.no}: ${c.state === 'ok' ? 'עבר' : c.state === 'no' ? 'לא עבר' : 'אין נתון'}`).join(', ')}>
+            {checks.map((c, i) => (
+              <span key={c.no} className={`${c.state === 'ok' ? 'lit' : c.state === 'no' ? 'dark' : ''}${i === screenChecks ? ' gap' : ''}`}>
+                {c.no}
+              </span>
+            ))}
+          </span>
+          <p className={`verdict ${verdict[0]}`} style={{ margin: 0 }}>
+            {verdict[1]}
+            {verdict[2] && <small>{verdict[2]}</small>}
+          </p>
+        </div>
         <div className="facts">
           <div><b className="num">{price(s.price)}</b>שער (אג׳)</div>
           <div><b className="num">{money(s.marketCap)}</b>שווי שוק</div>
