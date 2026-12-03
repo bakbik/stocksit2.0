@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { money, num, pct, pctRaw, price, shortPeriod } from '@/lib/format'
 import type { StepState } from '@/lib/steps'
+import type { Mode } from '@/lib/screen'
 import { useMarks } from '@/lib/marks'
 import { MarkCircle } from './MarkButton'
 
@@ -15,7 +16,7 @@ export interface Row {
   pe: number | null
   peRaw: string | null
   latest: string | null
-  mode: 'q1-3' | 'q4' | null
+  mode: Mode | null
   equityRatio: number | null
   gap: number | null
   revenueGrowth: number | null

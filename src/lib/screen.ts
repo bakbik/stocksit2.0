@@ -1,26 +1,45 @@
-// The screening process from "פעולות בגיליון מניות היתר" (reference_data/*.xlsx), as code.
+// The screening process from "פעולות בגיליון מניות היתר בכל הרבעונים.xlsx" (reference_data/),
+// as code. One algorithm per reporting quarter; each stock runs the one for its latest report.
 //
-// Screen (all quarters):
+// Steps 1–5, the same after every quarter:
 //   1. P/E between 2 and 40
 //   2. equity / total assets > 20%  (latest quarter)
 //   3. profit implied by the price = market cap / P/E
 //   4. net profit of the last 4 quarters
 //   5. |(4) / (3) − 1| < 5%
+//   → stocks meeting 1, 2 and 5 are the group to work on ("עוברת סינון")
 //
-// Latest report is Q1–Q3 ("רבעון שלישי" sheet):
-//   6. expected revenue  = this year's quarters, averaged × 4
-//   7. revenue growth    = (6) vs last year's revenue
-//   8. expected profit   = this year's quarterly net profit, averaged × 4
-//   9. profit growth     = (8) vs last year's net profit
-//  10. potential         = (8) / (3) − 1   → sort by this, high to low
-//  buy when the screen passes and 7, 9, 10 are all positive.
+// After Q1 (not relevant to half-yearly reporters):
+//   6. last year's net profit vs the year before            ★
+//   7. expected revenue = Q1 revenue × 4
+//   8. (7) vs last year's revenue                            ★
+//   9. expected profit  = Q1 net profit × 4
+//  10. (9) vs last year's net profit                         ★
+//  11. Q1 net profit vs Q1 net profit last year              ★
+//   buy when all four ★ are positive.
 //
-// Latest report is Q4 ("רבעון רביעי" sheet):
-//   6. revenue growth    = this year's revenue vs last year's
-//   7. profit growth     = this year's net profit vs last year's
-//   8. Q4 vs Q3          = net profit, Q4 vs Q3 of this year
-//   9. Q4 vs Q4          = net profit, Q4 this year vs Q4 last year
-//  buy when the screen passes and 6–9 are all positive.
+// After Q2:
+//   6. expected revenue = (Q1 + Q2 revenue) × 2
+//   7. (6) vs last year's revenue                            ★
+//   8. expected profit  = (Q1 + Q2 net profit) × 2
+//   9. (8) vs last year's net profit                         ★
+//  10. potential = (8) / (3) − 1                             ★  → sort by this
+//   buy when 7, 9 and 10 are positive.
+//
+// After Q3:
+//   6. expected revenue = (Q1 + Q2 + Q3 revenue) / 3 × 4
+//   7. (6) vs last year's revenue                            ★
+//   8. expected profit  = (Q1 + Q2 + Q3 net profit) / 3 × 4
+//   9. (8) vs last year's net profit                         ★
+//  10. potential = (8) / (3) − 1                             ★  → sort by this
+//   buy when 7, 9 and 10 are positive.
+//
+// After Q4 (annual report):
+//   6. this year's revenue vs last year's                    ★
+//   7. this year's net profit vs last year's                 ★
+//   8. Q4 vs Q3 net profit, this year                        ★
+//   9. Q4 net profit vs Q4 last year                         ★
+//   buy when all four ★ are positive.
 //
 // Growth is (current − base) / |base|. That equals the sheet's "current / base − 1"
 // whenever the base is positive, and keeps the sign meaningful when the base is a loss.
@@ -31,8 +50,10 @@ export const PE_MAX = 40
 export const EQUITY_RATIO_MIN = 0.2
 export const GAP_MAX = 0.05
 
+export type Mode = 'q1' | 'q2' | 'q3' | 'q4'
+
 export interface ScreenResult {
-  mode: 'q1-3' | 'q4' | null
+  mode: Mode | null
   latestPeriod: string | null
   year: number | null
   quarter: number | null
@@ -46,11 +67,13 @@ export interface ScreenResult {
   gapOk: boolean
   passes: boolean // steps 1, 2 and 5
 
-  expectedRevenue: number | null // q1-3: annualised ; q4: the year's actual
+  prevYearProfitGrowth: number | null // q1: last year vs the year before
+  expectedRevenue: number | null // q1–q3: annualised ; q4: the year's actual
   revenueGrowth: number | null
   expectedProfit: number | null
   profitGrowth: number | null
-  potential: number | null // q1-3 only
+  q1VsLastQ1: number | null // q1 only
+  potential: number | null // q2, q3 only
   q4VsQ3: number | null // q4 only
   q4VsLastQ4: number | null // q4 only
 
@@ -69,6 +92,7 @@ export function growth(current: number | null, base: number | null): number | nu
 }
 
 const sum = (xs: (number | null)[]) => (xs.some((x) => x == null) ? null : (xs as number[]).reduce((a, b) => a + b, 0))
+const allPositive = (xs: (number | null)[]) => xs.every((v) => v != null && v > 0)
 
 export function screenStock(s: StockData): ScreenResult {
   const byPeriod = new Map<string, FinancialPeriod>()
@@ -91,10 +115,12 @@ export function screenStock(s: StockData): ScreenResult {
     gap: null,
     gapOk: false,
     passes: false,
+    prevYearProfitGrowth: null,
     expectedRevenue: null,
     revenueGrowth: null,
     expectedProfit: null,
     profitGrowth: null,
+    q1VsLastQ1: null,
     potential: null,
     q4VsQ3: null,
     q4VsLastQ4: null,
@@ -102,6 +128,7 @@ export function screenStock(s: StockData): ScreenResult {
   }
   if (!latest || !lp || lp.kind !== 'Q') return r
   const { year: Y, q: n } = lp
+  r.mode = `q${n}` as Mode
 
   // 2. equity ratio, latest quarter
   if (latest.equity != null && latest.totalAssets) {
@@ -128,35 +155,36 @@ export function screenStock(s: StockData): ScreenResult {
   r.passes = r.peOk && r.equityOk && r.gapOk
 
   const thisYear = Array.from({ length: n }, (_, i) => q(i + 1, Y))
-  const yRevenue = thisYear.map((p) => p?.revenue ?? null)
-  const yProfit = thisYear.map((p) => p?.netProfit ?? null)
+  const revSoFar = sum(thisYear.map((p) => p?.revenue ?? null))
+  const profitSoFar = sum(thisYear.map((p) => p?.netProfit ?? null))
   const prevRevenue = yr(Y - 1)?.revenue ?? null
   const prevProfit = yr(Y - 1)?.netProfit ?? null
 
-  if (n < 4) {
-    r.mode = 'q1-3'
-    const rs = sum(yRevenue)
-    const ps = sum(yProfit)
-    r.expectedRevenue = rs == null ? null : (rs / n) * 4
-    r.expectedProfit = ps == null ? null : (ps / n) * 4
-    r.revenueGrowth = growth(r.expectedRevenue, prevRevenue)
-    r.profitGrowth = growth(r.expectedProfit, prevProfit)
-    r.potential = r.expectedProfit != null && r.impliedProfit ? r.expectedProfit / r.impliedProfit - 1 : null
-    r.buy =
-      r.passes &&
-      [r.revenueGrowth, r.profitGrowth, r.potential].every((v) => v != null && v > 0)
+  if (n === 1) {
+    r.prevYearProfitGrowth = growth(prevProfit, yr(Y - 2)?.netProfit ?? null) // 6
+    r.expectedRevenue = revSoFar == null ? null : revSoFar * 4 // 7
+    r.revenueGrowth = growth(r.expectedRevenue, prevRevenue) // 8
+    r.expectedProfit = profitSoFar == null ? null : profitSoFar * 4 // 9
+    r.profitGrowth = growth(r.expectedProfit, prevProfit) // 10
+    r.q1VsLastQ1 = growth(q(1, Y)?.netProfit ?? null, q(1, Y - 1)?.netProfit ?? null) // 11
+    r.buy = r.passes && allPositive([r.prevYearProfitGrowth, r.revenueGrowth, r.profitGrowth, r.q1VsLastQ1])
+  } else if (n === 2 || n === 3) {
+    // Q2: sum × 2 ; Q3: sum / 3 × 4 — both are "this year so far, annualised"
+    r.expectedRevenue = revSoFar == null ? null : n === 2 ? revSoFar * 2 : (revSoFar / 3) * 4 // 6
+    r.revenueGrowth = growth(r.expectedRevenue, prevRevenue) // 7
+    r.expectedProfit = profitSoFar == null ? null : n === 2 ? profitSoFar * 2 : (profitSoFar / 3) * 4 // 8
+    r.profitGrowth = growth(r.expectedProfit, prevProfit) // 9
+    r.potential = r.expectedProfit != null && r.impliedProfit ? r.expectedProfit / r.impliedProfit - 1 : null // 10
+    r.buy = r.passes && allPositive([r.revenueGrowth, r.profitGrowth, r.potential])
   } else {
-    r.mode = 'q4'
     // the year's totals: prefer the annual report, else the 4 quarters
-    r.expectedRevenue = yr(Y)?.revenue ?? sum(yRevenue)
-    r.expectedProfit = yr(Y)?.netProfit ?? sum(yProfit)
-    r.revenueGrowth = growth(r.expectedRevenue, prevRevenue)
-    r.profitGrowth = growth(r.expectedProfit, prevProfit)
-    r.q4VsQ3 = growth(q(4, Y)?.netProfit ?? null, q(3, Y)?.netProfit ?? null)
-    r.q4VsLastQ4 = growth(q(4, Y)?.netProfit ?? null, q(4, Y - 1)?.netProfit ?? null)
-    r.buy =
-      r.passes &&
-      [r.revenueGrowth, r.profitGrowth, r.q4VsQ3, r.q4VsLastQ4].every((v) => v != null && v > 0)
+    r.expectedRevenue = yr(Y)?.revenue ?? revSoFar
+    r.expectedProfit = yr(Y)?.netProfit ?? profitSoFar
+    r.revenueGrowth = growth(r.expectedRevenue, prevRevenue) // 6
+    r.profitGrowth = growth(r.expectedProfit, prevProfit) // 7
+    r.q4VsQ3 = growth(q(4, Y)?.netProfit ?? null, q(3, Y)?.netProfit ?? null) // 8
+    r.q4VsLastQ4 = growth(q(4, Y)?.netProfit ?? null, q(4, Y - 1)?.netProfit ?? null) // 9
+    r.buy = r.passes && allPositive([r.revenueGrowth, r.profitGrowth, r.q4VsQ3, r.q4VsLastQ4])
   }
   return r
 }
@@ -166,10 +194,13 @@ export interface ScreenedStock {
   result: ScreenResult
 }
 
-/** Buy first, then passing stocks, then the rest; each group by potential (q1-3) or profit growth (q4). */
+/**
+ * Buy first, then passing stocks, then the rest. Within each group: by potential (step 10 after
+ * Q2 and Q3, as the sheet says); stocks without potential (after Q1 or Q4) by their profit change.
+ */
 export function screenAll(stocks: StockData[]): ScreenedStock[] {
   const rank = (r: ScreenResult) => (r.buy ? 0 : r.passes ? 1 : 2)
-  const key = (r: ScreenResult) => (r.mode === 'q4' ? r.profitGrowth : r.potential) ?? -Infinity
+  const key = (r: ScreenResult) => r.potential ?? r.profitGrowth ?? -Infinity
   return stocks
     .map((stock) => ({ stock, result: screenStock(stock) }))
     .sort((a, b) => rank(a.result) - rank(b.result) || key(b.result) - key(a.result))

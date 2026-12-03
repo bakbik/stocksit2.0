@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getSnapshot } from '@/lib/store'
 import { screenStock } from '@/lib/screen'
-import { growthSteps, screenSteps, type Step } from '@/lib/steps'
+import { buyRule, growthSteps, MODE_NAME, screenSteps, type Step } from '@/lib/steps'
 import { money, num, pct, pctRaw, price, thousands } from '@/lib/format'
 import type { FinancialPeriod } from '@/lib/types'
 import { MarkButton } from '@/components/MarkButton'
@@ -187,7 +187,7 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
                 <Tick state={st.state} />
               </li>
             ))}
-            <li className="group">{r.mode === 'q4' ? 'דוח שנתי (רבעון 4)' : 'צמיחה ופוטנציאל'}</li>
+            <li className="group">{r.mode ? MODE_NAME[r.mode] : 'צמיחה'}</li>
             {growth.map((st) => (
               <li key={st.no}>
                 <span className="no num">{st.no}</span>
@@ -198,9 +198,7 @@ export default async function StockPage({ params }: { params: Promise<{ id: stri
             ))}
           </ol>
           <p className="note">
-            {r.mode === 'q4'
-              ? 'לקנות כשהסינון עובר וכל ארבעת השינויים חיוביים.'
-              : 'לקנות כשהסינון עובר ושלבים 7, 9 ו-10 חיוביים.'}{' '}
+            {buyRule(r)}{' '}
             {semi && 'השיטה בנויה על 4 רבעונים, ולכן חברה חצי-שנתית לא עוברת את שלבים 4 ו-5. '}
             <Link href="/method">איך מחושב כל שלב</Link>
           </p>

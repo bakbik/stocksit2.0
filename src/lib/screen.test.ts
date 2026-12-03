@@ -32,7 +32,7 @@ test('matches the Q3 Excel sheet formulas', () => {
   const last4 = 42725 + 76993 + 30573 - 20292 // AJ = R+V+Z+AD
   const expRev = ((66203 + 137454 + 97536) / 3) * 4 // AL
   const expProfit = ((30573 + 76993 + 42725) / 3) * 4 // AN
-  assert.equal(r.mode, 'q1-3')
+  assert.equal(r.mode, 'q3')
   close(r.equityRatio, 2307300 / 4427802) // F = P/O
   close(r.impliedProfit, implied)
   close(r.last4QProfit, last4)
@@ -64,6 +64,60 @@ test('missing quarter in the last 4 leaves last4QProfit empty', () => {
   }))
   assert.equal(r.last4QProfit, null)
   assert.equal(r.passes, false)
+})
+
+// "פעולות בגיליון מניות היתר ברבעון ראשון": steps 6–11, buy when 6, 8, 10, 11 are all positive
+test('Q1 algorithm: last-year growth, Q1×4 vs last year, Q1 vs Q1 last year; no potential', () => {
+  const base = {
+    pe: 10, marketCap: 4400,
+    quarters: [
+      P('Q1/2026', 1000, 500, 300, 120), P('Q4/2025', 1000, 500, 250, 110), P('Q3/2025', 1000, 500, 250, 100),
+      P('Q2/2025', 1000, 500, 250, 100), P('Q1/2025', 1000, 500, 240, 90),
+    ],
+    years: [P('Y/2025', 1000, 500, 1000, 400), P('Y/2024', 1000, 500, 900, 350)],
+  }
+  const r = screenStock(stock(base))
+  assert.equal(r.mode, 'q1')
+  close(r.last4QProfit, 120 + 110 + 100 + 100) // step 4
+  close(r.prevYearProfitGrowth, 400 / 350 - 1) // step 6
+  close(r.expectedRevenue, 300 * 4) // step 7
+  close(r.revenueGrowth, 1200 / 1000 - 1) // step 8
+  close(r.expectedProfit, 120 * 4) // step 9
+  close(r.profitGrowth, 480 / 400 - 1) // step 10
+  close(r.q1VsLastQ1, 120 / 90 - 1) // step 11
+  assert.equal(r.potential, null)
+  assert.equal(r.passes, true)
+  assert.equal(r.buy, true)
+
+  // last year shrank vs the year before → step 6 negative → no buy, even with everything else positive
+  const shrank = screenStock(stock({ ...base, years: [P('Y/2025', 1000, 500, 1000, 400), P('Y/2024', 1000, 500, 900, 450)] }))
+  assert.ok(shrank.prevYearProfitGrowth! < 0)
+  assert.equal(shrank.buy, false)
+
+  // Q1 weaker than Q1 last year → step 11 negative → no buy
+  const weakQ1 = screenStock(stock({ ...base, quarters: base.quarters.map((p) => (p.period === 'Q1/2025' ? { ...p, netProfit: 130 } : p)) }))
+  assert.ok(weakQ1.q1VsLastQ1! < 0)
+  assert.equal(weakQ1.buy, false)
+})
+
+// "פעולות בגיליון מניות היתר ברבעון שני": two quarters × 2, potential, buy on 7, 9, 10
+test('Q2 algorithm: (Q1+Q2)×2 vs last year, potential', () => {
+  const r = screenStock(stock({
+    pe: 10, marketCap: 4000,
+    quarters: [
+      P('Q2/2026', 1000, 500, 300, 110), P('Q1/2026', 1000, 500, 280, 100), P('Q4/2025', 1000, 500, 250, 95),
+      P('Q3/2025', 1000, 500, 250, 95), P('Q2/2025', 1000, 500, 240, 90),
+    ],
+    years: [P('Y/2025', 1000, 500, 1000, 380)],
+  }))
+  assert.equal(r.mode, 'q2')
+  close(r.expectedRevenue, (300 + 280) * 2) // step 6
+  close(r.revenueGrowth, 1160 / 1000 - 1) // step 7
+  close(r.expectedProfit, (110 + 100) * 2) // step 8
+  close(r.profitGrowth, 420 / 380 - 1) // step 9
+  close(r.potential, 420 / (4000 / 10) - 1) // step 10
+  assert.equal(r.q1VsLastQ1, null)
+  assert.equal(r.buy, true)
 })
 
 test('Q4 mode uses the four Q4 checks', () => {
