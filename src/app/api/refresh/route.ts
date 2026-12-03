@@ -1,16 +1,27 @@
 // Scrapes the Yeter index and stores a snapshot. Called daily by Vercel Cron (vercel.json).
-// When CRON_SECRET is set, Vercel sends it as "Authorization: Bearer <secret>"; anything else is refused.
+// With CRON_SECRET set, Vercel sends "Authorization: Bearer <secret>" and only that is accepted.
+// Without it the endpoint is open, but refuses to run again within an hour of the last snapshot,
+// so it cannot be used to hammer Bizportal or burn function time.
 import { NextResponse } from 'next/server'
 import { scrapeYeter } from '@/lib/bizportal'
-import { saveSnapshot } from '@/lib/store'
+import { listSnapshots, saveSnapshot } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
+const MIN_INTERVAL_MS = 60 * 60 * 1000
+
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET
-  if (secret && request.headers.get('authorization') !== `Bearer ${secret}`) {
+  const auth = request.headers.get('authorization')
+  if (secret && auth !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+  }
+  if (!secret) {
+    const last = (await listSnapshots(1))[0]
+    if (last && Date.now() - new Date(last).getTime() < MIN_INTERVAL_MS) {
+      return NextResponse.json({ ok: false, error: 'refreshed less than an hour ago', last }, { status: 429 })
+    }
   }
 
   const t0 = Date.now()

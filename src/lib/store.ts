@@ -7,8 +7,10 @@ import path from 'path'
 import postgres from 'postgres'
 import type { Snapshot } from './types'
 
-const url = process.env.DATABASE_URL ?? ''
-const usePg = /^postgres(ql)?:\/\//.test(url)
+const isPg = (u?: string) => !!u && /^postgres(ql)?:\/\//.test(u)
+// Vercel's Postgres integrations set DATABASE_URL and/or POSTGRES_URL
+const url = [process.env.DATABASE_URL, process.env.POSTGRES_URL].find(isPg) ?? ''
+const usePg = url !== ''
 const DIR = path.join(process.cwd(), '.data', 'snapshots')
 
 let sql: postgres.Sql | null = null
