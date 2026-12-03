@@ -1,0 +1,396 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T20:05:02.233Z",
+  "title": "Design System: מניות היתר",
+  "extensions": {
+    "colorMeta": {
+      "shutter": {
+        "role": "primary",
+        "displayName": "Shutter Green",
+        "canonical": "oklch(44.1% 0.056 173.2)",
+        "tonalRamp": [
+          "#010f0a",
+          "#122c25",
+          "#2a4d43",
+          "#457063",
+          "#6a9386",
+          "#94b7ab",
+          "#bcd9cf",
+          "#ddf5ed"
+        ]
+      },
+      "shutter-2": {
+        "role": "primary",
+        "displayName": "Weathered Shutter",
+        "canonical": "oklch(51.0% 0.062 173.4)",
+        "tonalRamp": [
+          "#000f0a",
+          "#0e2d25",
+          "#264e43",
+          "#407163",
+          "#659586",
+          "#90b8ab",
+          "#b9dacf",
+          "#dbf6ed"
+        ]
+      },
+      "shutter-ink": {
+        "role": "primary",
+        "displayName": "Shutter Ink",
+        "canonical": "oklch(95.1% 0.010 164.9)",
+        "tonalRamp": [
+          "#090c0b",
+          "#242726",
+          "#414644",
+          "#616865",
+          "#848b88",
+          "#aaafad",
+          "#cdd2d0",
+          "#ecefed"
+        ]
+      },
+      "shutter-mute": {
+        "role": "primary",
+        "displayName": "Shutter Mist",
+        "canonical": "oklch(87.1% 0.024 169.8)",
+        "tonalRamp": [
+          "#070d0a",
+          "#1f2925",
+          "#3b4843",
+          "#5a6b64",
+          "#7d8e87",
+          "#a3b2ac",
+          "#c8d4cf",
+          "#e7f1ed"
+        ]
+      },
+      "sky": {
+        "role": "secondary",
+        "displayName": "Sky",
+        "canonical": "oklch(52.0% 0.100 244.6)",
+        "tonalRamp": [
+          "#000c1e",
+          "#032943",
+          "#19496c",
+          "#306b98",
+          "#588fbc",
+          "#86b4da",
+          "#b0d6f6",
+          "#d4f3ff"
+        ]
+      },
+      "brick": {
+        "role": "tertiary",
+        "displayName": "Brick",
+        "canonical": "oklch(49.8% 0.153 29.1)",
+        "tonalRamp": [
+          "#220000",
+          "#4c0905",
+          "#79221a",
+          "#a93d31",
+          "#cf6557",
+          "#ed9184",
+          "#ffbaae",
+          "#ffdcd2"
+        ]
+      },
+      "plaster": {
+        "role": "neutral",
+        "displayName": "Plaster",
+        "canonical": "oklch(97.2% 0.004 121.6)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#262725",
+          "#454543",
+          "#666664",
+          "#898987",
+          "#adaeac",
+          "#d1d1cf",
+          "#eeefed"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#272625",
+          "#464543",
+          "#676664",
+          "#8a8987",
+          "#aeaeac",
+          "#d1d1cf",
+          "#efeeed"
+        ]
+      },
+      "wall": {
+        "role": "neutral",
+        "displayName": "Wall",
+        "canonical": "oklch(93.7% 0.007 124.5)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#262724",
+          "#444642",
+          "#656763",
+          "#888a86",
+          "#adaeab",
+          "#d0d1ce",
+          "#eeefec"
+        ]
+      },
+      "wall-2": {
+        "role": "neutral",
+        "displayName": "Wall Two",
+        "canonical": "oklch(91.1% 0.010 131.4)",
+        "tonalRamp": [
+          "#0a0c09",
+          "#252724",
+          "#434641",
+          "#646762",
+          "#878a85",
+          "#acafaa",
+          "#cfd2ce",
+          "#edefec"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "oklch(87.6% 0.011 136.6)",
+        "tonalRamp": [
+          "#0a0c09",
+          "#252724",
+          "#434642",
+          "#636762",
+          "#868b85",
+          "#acafaa",
+          "#cfd2ce",
+          "#edefec"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "oklch(24.7% 0.014 163.6)",
+        "tonalRamp": [
+          "#090c0a",
+          "#232825",
+          "#404743",
+          "#606964",
+          "#838c87",
+          "#a8b0ac",
+          "#ccd3cf",
+          "#ebf0ed"
+        ]
+      },
+      "shadow": {
+        "role": "neutral",
+        "displayName": "Sun Shadow",
+        "canonical": "oklch(51.1% 0.015 164.4)",
+        "tonalRamp": [
+          "#090c0a",
+          "#222825",
+          "#404743",
+          "#5f6964",
+          "#828c87",
+          "#a8b0ac",
+          "#ccd3cf",
+          "#eaf0ed"
+        ]
+      },
+      "lit-off": {
+        "role": "neutral",
+        "displayName": "Lit-off",
+        "canonical": "oklch(64.1% 0.014 156.8)",
+        "tonalRamp": [
+          "#090c0a",
+          "#232825",
+          "#404743",
+          "#606863",
+          "#838b86",
+          "#a9b0ab",
+          "#cdd3cf",
+          "#ebf0ed"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The buy count on the screener; one per page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Stock name on the stock page; method page h1 at 40px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section headings; verdict at 28px in the same face."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Funnel numbers and other decision figures in Miriam Libre."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Page text; prose capped at 70ch."
+      },
+      "table": {
+        "displayName": "Table",
+        "purpose": "Table cells with tabular, bidi-isolated numerals."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Column headers and group rows."
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "700px"
+      },
+      {
+        "name": "rail-collapse",
+        "value": "860px"
+      },
+      {
+        "name": "two-column",
+        "value": "1100px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Shutter Rail Nav",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Stacked nav links on the louvred shutter-green rail; current page gets a 16% white wash.",
+      "html": "<nav class=\"ds-rail\" dir=\"rtl\"><b class=\"ds-brand\">מניות היתר</b><a class=\"ds-nav\" href=\"#\" aria-current=\"page\">סינון</a><a class=\"ds-nav\" href=\"#\">השיטה</a></nav>",
+      "css": ".ds-rail{display:grid;gap:2px;width:232px;padding:20px;background-color:var(--shutter,#2f5d50);background-image:repeating-linear-gradient(180deg,transparent 0 7px,rgb(0 0 0 / .07) 7px 8px);color:var(--shutter-ink,#e9f1ed);font-family: var(--font-ui, Assistant, system-ui, sans-serif);} .ds-brand{font:700 23px/1.1 var(--font-display,'Miriam Libre',sans-serif);margin-bottom:20px} .ds-nav{display:block;padding:9px 12px;border-radius:4px;color:var(--shutter-ink,#e9f1ed);text-decoration:none;font-weight:600} .ds-nav:hover{background:rgb(255 255 255 / .08)} .ds-nav[aria-current=\"page\"]{background:rgb(255 255 255 / .16)} .ds-nav:focus-visible{outline:2px solid var(--sky,#2f6e9e);outline-offset:2px}"
+    },
+    {
+      "name": "Segmented Tabs",
+      "kind": "chip",
+      "refersTo": "tab",
+      "description": "One bordered paper panel of filter buttons; the pressed one fills shutter green.",
+      "html": "<div class=\"ds-tabs\" dir=\"rtl\"><button class=\"ds-tab\" aria-pressed=\"true\">לקנות <span>7</span></button><button class=\"ds-tab\" aria-pressed=\"false\">עוברות סינון <span>21</span></button><button class=\"ds-tab\" aria-pressed=\"false\">כל המניות <span>426</span></button></div>",
+      "css": ".ds-tabs{display:inline-flex;border:1px solid var(--line,#d3d8d1);border-radius:4px;background:var(--paper,#fff);overflow:hidden} .ds-tab{border:0;border-inline-start:1px solid var(--line,#d3d8d1);background:none;padding:8px 15px;font:600 14px var(--font-ui,Assistant,sans-serif);color:var(--shadow,#5f6964);cursor:pointer;display:inline-flex;gap:6px;align-items:baseline} .ds-tab:first-child{border-inline-start:0} .ds-tab span{opacity:.75;font-variant-numeric:tabular-nums} .ds-tab:hover{color:var(--ink,#1b231f);background:var(--plaster,#f5f6f3)} .ds-tab[aria-pressed=\"true\"]{background:var(--shutter,#2f5d50);color:var(--shutter-ink,#e9f1ed)} .ds-tab:focus-visible{outline:2px solid var(--sky,#2f6e9e);outline-offset:-2px}"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "input-search",
+      "description": "Paper search input with a stroked magnifier at the inline start.",
+      "html": "<label class=\"ds-search\" dir=\"rtl\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.5\"/><path d=\"M10.5 10.5L14 14\" stroke-linecap=\"round\"/></svg><input type=\"search\" placeholder=\"שם מניה או מספר נייר\"></label>",
+      "css": ".ds-search{position:relative;display:inline-block} .ds-search svg{position:absolute;inset-inline-start:10px;top:50%;translate:0 -50%;color:var(--shadow,#5f6964);pointer-events:none} .ds-search input{border:1px solid var(--line,#d3d8d1);border-radius:4px;background:var(--paper,#fff);padding:8px 12px;padding-inline-start:34px;width:270px;font:14px var(--font-ui,Assistant,sans-serif);color:var(--ink,#1b231f)} .ds-search input:focus-visible{outline:2px solid var(--sky,#2f6e9e);outline-offset:2px}"
+    },
+    {
+      "name": "Mark Button",
+      "kind": "button",
+      "refersTo": "button-mark",
+      "description": "Outlined toggle that saves a stock to the owner's list; turns shutter green when on.",
+      "html": "<button class=\"ds-markbtn\" aria-pressed=\"false\" dir=\"rtl\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 18 18\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"6.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\"/></svg>סמן לרשימה שלי</button>",
+      "css": ".ds-markbtn{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid var(--line,#d3d8d1);border-radius:4px;background:var(--paper,#fff);font:600 14px var(--font-ui,Assistant,sans-serif);color:var(--shadow,#5f6964);cursor:pointer} .ds-markbtn:hover,.ds-markbtn[aria-pressed=\"true\"]{border-color:var(--shutter,#2f5d50);color:var(--shutter,#2f5d50)} .ds-markbtn[aria-pressed=\"true\"] circle{fill:currentColor} .ds-markbtn:focus-visible{outline:2px solid var(--sky,#2f6e9e);outline-offset:2px}"
+    },
+    {
+      "name": "Funnel Strip",
+      "kind": "card",
+      "refersTo": "plate",
+      "description": "A bordered paper strip of Miriam figures over captions, split by hairlines; the last figure is green.",
+      "html": "<div class=\"ds-funnel\" dir=\"rtl\"><div><b>426</b>במדד</div><div><b>180</b>מכפיל 2–40</div><div><b>64</b>הון/מאזן מעל 20%</div><div><b>21</b>הפרש מתחת ל-5%</div><div class=\"end\"><b>7</b>לקנות</div></div>",
+      "css": ".ds-funnel{display:inline-flex;border:1px solid var(--line,#d3d8d1);background:var(--paper,#fff);border-radius:4px} .ds-funnel div{padding:9px 16px 10px;border-inline-start:1px solid var(--line,#d3d8d1);font:13px var(--font-ui,Assistant,sans-serif);color:var(--shadow,#5f6964)} .ds-funnel div:first-child{border-inline-start:0} .ds-funnel b{display:block;font:700 22px/1.1 var(--font-display,'Miriam Libre',sans-serif);color:var(--ink,#1b231f);font-variant-numeric:tabular-nums} .ds-funnel .end b{color:var(--shutter,#2f5d50)}"
+    },
+    {
+      "name": "Ribbon Window",
+      "kind": "custom",
+      "refersTo": "ribbon-pane",
+      "description": "Signature: one pane per method step, lit green when passed, brick-edged when failed, blank when no data; growth steps set apart by a gap.",
+      "html": "<span class=\"ds-ribbon\" role=\"img\" aria-label=\"5 מתוך 7 שלבים עברו\"><i class=\"lit\"></i><i class=\"lit\"></i><i class=\"lit\"></i><i class=\"lit gap\"></i><i class=\"lit\"></i><i class=\"dark\"></i><i></i></span>",
+      "css": ".ds-ribbon{display:inline-flex;gap:2px;padding:3px;background:var(--wall,#e9ebe6);border-radius:2px} .ds-ribbon i{display:block;width:11px;height:17px;background:var(--paper,#fff);border:1px solid var(--lit-off,#868f89)} .ds-ribbon i.lit{background:var(--shutter,#2f5d50);border-color:var(--shutter,#2f5d50)} .ds-ribbon i.dark{border-color:var(--brick,#a8352a)} .ds-ribbon i.gap{margin-inline-start:4px}"
+    },
+    {
+      "name": "Gap Band",
+      "kind": "custom",
+      "refersTo": "table-cell",
+      "description": "Exact implied-vs-actual profit gap on a −15%..+15% track with the ±5% tolerance tinted; brick mark when outside.",
+      "html": "<span class=\"ds-gapwrap\"><span class=\"ds-gapband\"><b style=\"left:62%\"></b></span><span class=\"ds-num\">+3.6%</span></span>",
+      "css": ".ds-gapwrap{display:inline-flex;align-items:center;gap:8px;font:14px var(--font-ui,Assistant,sans-serif);color:var(--ink,#1b231f)} .ds-gapband{position:relative;width:96px;height:10px;background:var(--wall,#e9ebe6);border-radius:1px} .ds-gapband::before{content:\"\";position:absolute;inset-block:0;inset-inline:33.33%;background:#cfe0d8} .ds-gapband::after{content:\"\";position:absolute;inset-block:-2px;inset-inline-start:50%;width:1px;background:var(--shadow,#5f6964)} .ds-gapband b{position:absolute;top:-3px;width:3px;height:16px;translate:-1px 0;background:var(--ink,#1b231f)} .ds-gapband b.out{background:var(--brick,#a8352a)} .ds-num{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}"
+    },
+    {
+      "name": "Screener Table",
+      "kind": "custom",
+      "refersTo": "table-header",
+      "description": "Wall header with a 2px shutter rule, hairline rows, end-aligned tabular numbers, negatives in brick.",
+      "html": "<table class=\"ds-table\" dir=\"rtl\"><thead><tr><th>מניה</th><th class=\"r\">פוטנציאל</th><th class=\"r\">שינוי ברווח</th></tr></thead><tbody><tr><td class=\"name\"><a href=\"#\">דוגמה בע״מ</a><small>1234567</small></td><td class=\"r\"><span class=\"pot\">+38%</span></td><td class=\"r\"><span class=\"n\">+12%</span></td></tr><tr><td class=\"name\"><a href=\"#\">מניה שנייה</a><small>7654321</small></td><td class=\"r\"><span class=\"pot\">+21%</span></td><td class=\"r\"><span class=\"n neg\">−4%</span></td></tr></tbody></table>",
+      "css": ".ds-table{border-collapse:collapse;background:var(--paper,#fff);border:1px solid var(--line,#d3d8d1);font:14px var(--font-ui,Assistant,sans-serif);color:var(--ink,#1b231f)} .ds-table th{background:var(--wall,#e9ebe6);color:var(--shadow,#5f6964);font:600 12.5px/1.2 var(--font-ui,Assistant,sans-serif);text-align:start;padding:10px 12px;border-bottom:2px solid var(--shutter,#2f5d50)} .ds-table td{padding:9px 12px;border-bottom:1px solid var(--wall-2,#dfe3dc)} .ds-table .r{text-align:end} .ds-table tbody tr:hover td{background:#f3f6f3} .ds-table .name a{color:var(--ink,#1b231f);font-weight:700;text-decoration:none} .ds-table .name a:hover{color:var(--shutter,#2f5d50);text-decoration:underline} .ds-table .name small{display:block;font-size:12px;color:var(--shadow,#5f6964)} .ds-table .pot{font:700 15px var(--font-display,'Miriam Libre',sans-serif);color:var(--shutter,#2f5d50)} .ds-table .pot,.ds-table .n,.ds-table small{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate} .ds-table .neg{color:var(--brick,#a8352a)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The White City Ledger",
+    "overview": "A working screener dressed in 1930s Tel Aviv White City: a cool lime-plaster ground, a shutter-green rail that holds the shell, and modernist Hebrew display figures. The look comes from Bauhaus apartment blocks on Rothschild, not from finance dashboards: flat whitewashed walls, louvred green shutters, ribbon windows lit or dark. The one decoration is the louvre pattern on the rail. Everything else is the data.\n\nDensity is desktop-first and Excel-literate. Tables run edge to edge inside hairline-ruled paper panels, numbers are tabular and left-to-right inside a right-to-left page, and the hierarchy comes from scale contrast (a 96px count beside 13px funnel labels) rather than colour or weight tricks. Green means \"passes, buy, this is the shell\". Brick means \"negative or failed\". Nothing else gets a colour.\n\nThe world rejects the category default: grey cards, one blue accent, green \"BUY\" pills, shadows and gradients.",
+    "keyCharacteristics": [
+      "Plaster ground, white paper panels, wall-grey headers, hairline rules; no shadows.",
+      "One committed colour (shutter green) on the rail, the active tab, lit panes and buy figures.",
+      "Brick is reserved for negatives and failed steps; sky blue only for links and focus.",
+      "Miriam Libre for figures and headings, Assistant for UI and tabular numerals.",
+      "The ribbon window, a row of lit, blank or brick-edged panes, is the signature mark of a stock's steps.",
+      "Hebrew RTL throughout; numerals isolated LTR with tabular figures."
+    ],
+    "rules": [
+      {
+        "name": "The Shutter Rule",
+        "body": "Green is the only committed colour. It marks the shell and anything that passes; it never decorates.",
+        "section": "colors"
+      },
+      {
+        "name": "The Brick Means Loss Rule",
+        "body": "Brick appears only where a number is negative or a step failed. If nothing is wrong, the screen has no red.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sky Is For Getting Somewhere Rule",
+        "body": "Sky blue is for links and focus rings only; it never carries status.",
+        "section": "colors"
+      },
+      {
+        "name": "The Figures Speak Miriam Rule",
+        "body": "A number the owner decides on (count, funnel, potential, verdict) is set in Miriam Libre; working numbers in tables stay in Assistant tabular.",
+        "section": "typography"
+      },
+      {
+        "name": "The Isolated Numeral Rule",
+        "body": "Every number is tabular, direction LTR and bidi-isolated inside the RTL page, so signs and percent marks never flip.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Scale Rule",
+        "body": "Repeated comparisons (the five quarter plates) share one scale per metric so they compare by eye.",
+        "section": "layout"
+      },
+      {
+        "name": "The Whitewash Rule",
+        "body": "Surfaces never lift. A panel is paper on plaster with a 1px line; state shows through colour, never shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep the page Plaster, data panels Paper, headers Wall, and borders 1px Line.",
+      "Do reserve Shutter Green for the rail, the active tab, passed or lit states and buy figures.",
+      "Do colour a number Brick only when it is negative or its step failed.",
+      "Do use Sky only for links and the 2px focus outline.",
+      "Do set decision figures in Miriam Libre and working numbers in Assistant tabular, bidi-isolated LTR.",
+      "Do show a stock's steps as a ribbon window: lit, blank, or brick-edged panes, screening and growth separated by a gap.",
+      "Do share one scale across side-by-side comparisons."
+    ],
+    "donts": [
+      "Don't add box-shadows or lifted cards; depth is tonal only.",
+      "Don't use green \"BUY\" pills, grey cards with one blue accent, or any status badge in a filled capsule.",
+      "Don't use Sky or Brick decoratively, or introduce a second committed colour.",
+      "Don't round corners past 4px on panels and controls.",
+      "Don't let a number inherit RTL direction or proportional figures."
+    ]
+  }
+}
