@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import type { Metadata, ResolvingMetadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getSnapshot } from '@/lib/store'
 import { screenStock } from '@/lib/screen'
@@ -105,6 +106,31 @@ const METRICS: { key: keyof Omit<FinancialPeriod, 'period'>; label: string }[] =
   { key: 'equity', label: 'הון עצמי' },
   { key: 'totalAssets', label: 'סך מאזן' },
 ]
+
+export async function generateMetadata(
+  { params }: { params: Promise<{ id: string }> },
+  parent: ResolvingMetadata,
+): Promise<Metadata> {
+  const { id } = await params
+  const inherited = await parent
+  const s = (await getSnapshot())?.stocks.find((x) => String(x.id) === id)
+  if (!s) return {}
+  const r = screenStock(s)
+  const verdict = r.buy ? 'לקנות' : r.passes ? 'עוברת סינון' : 'לא עוברת סינון'
+  const description = `${verdict} · דוח אחרון ${r.latestPeriod ?? '—'} · מכפיל ${s.peRaw ?? '—'}${r.potential != null ? ` · פוטנציאל ${pct(r.potential)}` : ''}`
+  // page-level openGraph replaces the layout's wholesale, so carry the site name and image over
+  return {
+    title: s.name,
+    description,
+    openGraph: {
+      ...inherited.openGraph,
+      title: s.name,
+      description,
+      url: `/stock/${s.id}`,
+    } as Metadata['openGraph'],
+    twitter: { ...inherited.twitter, title: s.name, description } as Metadata['twitter'],
+  }
+}
 
 export default async function StockPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params

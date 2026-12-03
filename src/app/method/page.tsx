@@ -1,4 +1,4 @@
-export const metadata = { title: 'השיטה · מניות היתר' }
+export const metadata = { title: 'השיטה' }
 
 export default function Method() {
   return (

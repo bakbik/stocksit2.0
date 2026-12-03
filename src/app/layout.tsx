@@ -23,9 +23,16 @@ const miriam = localFont({
   display: 'swap',
 })
 
+const SITE = 'מניות היתר · בן משה'
+const DESCRIPTION = 'סינון יומי של מניות מדד היתר לפי השיטה: מכפיל, יחס הון למאזן, רווח גלום, צמיחה ופוטנציאל.'
+
 export const metadata: Metadata = {
-  title: 'מניות היתר · סינון',
-  description: 'סינון יומי של מניות מדד היתר לפי השיטה: מכפיל, יחס הון למאזן, רווח גלום, צמיחה ופוטנציאל.',
+  metadataBase: new URL('https://stocks.ben-moshe.org'),
+  title: { default: SITE, template: `%s · ${SITE}` },
+  description: DESCRIPTION,
+  applicationName: SITE,
+  openGraph: { siteName: SITE, title: SITE, description: DESCRIPTION, locale: 'he_IL', type: 'website', url: '/' },
+  twitter: { card: 'summary_large_image', title: SITE, description: DESCRIPTION },
 }
 
 export const dynamic = 'force-dynamic'
