@@ -397,3 +397,13 @@ table.fin { width: 100%; border-collapse: collapse; background: var(--paper); bo
 .hold td b { font-weight: 700; }
 .hold .name small { display: block; font-weight: 400; color: var(--shadow); font-size: 12px; }
 .hold td small { font-size: 12.5px; }
+/* experiment: the second portfolio (money by potential) */
+.key.w { border-top: 2px dashed var(--shutter-2); }
+.pc-line.w { stroke: var(--shutter-2); stroke-width: 2; stroke-dasharray: 7 3; stroke-linecap: butt; }
+.pc-dot.w { fill: var(--paper); stroke: var(--shutter-2); stroke-width: 2; }
+.pc-end.w { fill: var(--shutter-2); font-weight: 700; }
+.pc-tip i.w { border-top: 2px dashed var(--shutter-2); }
+.pc-tip div { grid-template-columns: 22px 62px 56px auto; }
+h3.sub { font: 700 16px var(--font-display); margin: 18px 0 8px; }
+.book > h3.sub:first-of-type { margin-top: 4px; }
+.j-sub { margin: 12px 0 0; font: 600 13.5px/1.35 var(--font-ui); color: var(--shutter-2); }

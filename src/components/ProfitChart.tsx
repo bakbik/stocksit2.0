@@ -9,12 +9,14 @@ import { dayLabel, pct, shekel } from '@/lib/format'
 export interface ChartPoint {
   date: string // YYYY-MM-DD
   portfolio: number
+  weighted?: number // absent on days before the second portfolio existed
   sp500: number
   ta125: number
 }
 
 const SERIES = [
-  { key: 'portfolio', label: 'התיק', cls: 'p' },
+  { key: 'portfolio', label: 'שווה', cls: 'p' },
+  { key: 'weighted', label: 'לפי פוטנציאל', cls: 'w' },
   { key: 'sp500', label: 'S&P 500', cls: 's' },
   { key: 'ta125', label: 'ת"א 125', cls: 't' },
 ] as const
@@ -35,7 +37,9 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   return out
 }
 
-export function ProfitChart({ points, initial }: { points: ChartPoint[]; initial: number }) {
+export function ProfitChart({ points: raw, initial }: { points: ChartPoint[]; initial: number }) {
+  // before the second portfolio existed its money sat untouched
+  const points = useMemo(() => raw.map((p) => ({ ...p, weighted: p.weighted ?? initial })), [raw, initial])
   const wrap = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(920)
   const [hover, setHover] = useState<number | null>(null)
@@ -50,14 +54,14 @@ export function ProfitChart({ points, initial }: { points: ChartPoint[]; initial
 
   const narrow = width < 560
   const height = narrow ? 240 : 320
-  const m = { top: 14, bottom: 30, left: 58, right: narrow ? 14 : 78 }
+  const m = { top: 14, bottom: 30, left: 58, right: narrow ? 14 : 100 }
   const innerW = width - m.left - m.right
   const innerH = height - m.top - m.bottom
 
   const g = useMemo(() => {
     const t0 = dayNo(points[0].date)
     const t1 = Math.max(dayNo(points.at(-1)!.date), t0 + MIN_SPAN_DAYS)
-    const values = points.flatMap((p) => [p.portfolio, p.sp500, p.ta125]).concat(initial)
+    const values = points.flatMap((p) => [p.portfolio, p.weighted, p.sp500, p.ta125]).concat(initial)
     const lo = Math.min(...values)
     const hi = Math.max(...values)
     const pad = Math.max((hi - lo) * 0.12, initial * 0.01)
@@ -110,7 +114,7 @@ export function ProfitChart({ points, initial }: { points: ChartPoint[]; initial
       dir="ltr"
       tabIndex={0}
       role="group"
-      aria-label={`גרף: שווי התיק ושתי קבוצות הביקורת, ${points.length} ימים. חצים ימינה ושמאלה עוברים בין הימים; הנתונים המלאים בטבלה שמתחת.`}
+      aria-label={`גרף: שווי שני התיקים ושתי קבוצות הביקורת, ${points.length} ימים. חצים ימינה ושמאלה עוברים בין הימים; הנתונים המלאים בטבלה שמתחת.`}
       onPointerMove={(e) => setHover(nearest(e.clientX))}
       onPointerLeave={() => setHover(null)}
       onBlur={() => setHover(null)}

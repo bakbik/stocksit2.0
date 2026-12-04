@@ -28,6 +28,10 @@
 //   swap     when the best stock we don't hold has a potential at least 15 points above
 //            the weakest one we do: sell the weak one, buy the strong one
 //   refill   free cash goes to the highest-ranked buy-list stocks we don't hold yet
+//
+// Two portfolios run side by side on the same stocks and the same rules. The first puts
+// equal money in every stock. The second (`weighted`) splits the money by each stock's
+// potential, at most 20% in one stock, to test whether the size of the potential matters.
 import { pct as rawPct } from './format'
 import { screenAll, type ScreenedStock } from './screen'
 import type { Snapshot, StockData } from './types'
@@ -41,6 +45,7 @@ export const RULES = {
   offListDays: 3,
   onListDays: 3,
   swapGap: 0.15, // potential, as a ratio: 15 percentage points
+  maxWeight: 0.2, // potential-weighted portfolio: at most this share of the money in one stock
   minTrade: 300, // ₪; a smaller position is not worth a ₪5 commission
   maxShareOfTurnover: 0.2,
   buyOrderDays: 5,
@@ -105,6 +110,7 @@ export interface Mark {
   portfolio: number // ₪
   sp500: number
   ta125: number
+  weighted?: number // the potential-weighted portfolio, from the day it joined
 }
 
 export interface Trade {
@@ -134,26 +140,34 @@ export interface JournalEntry {
   kind: 'start' | 'review'
   headline: string
   lines: JournalLine[]
+  weightedHeadline?: string // the same day in the potential-weighted portfolio
+  weighted?: JournalLine[]
 }
 
-export interface Experiment {
+/** One portfolio's books. */
+export interface Book {
+  cash: number
+  holdings: Holding[]
+  orders: Order[] // waiting for the next trading day's close
+  receivables: Receivable[] // dividends past their ex-date, not yet paid
+  tax: { year: number; realized: number; paid: number } // this tax year's realised result
+  totals: { fees: number; dividends: number; tax: number } // running costs and income
+  trades: Trade[] // oldest first
+  avoid: Record<string, string> // stock id → the date its buy order was cancelled
+}
+
+/** The experiment's own books are the equal-money portfolio; `weighted` is the second one. */
+export interface Experiment extends Book {
   version: 2
   startedAt: string
   startDate: string
   initial: number
-  cash: number
-  holdings: Holding[]
-  orders: Order[] // waiting for the next trading day's close
+  weighted?: Book // split by potential; absent only in a state stored before it existed
   controls: Record<ControlKey, ControlPosition>
-  receivables: Receivable[] // dividends past their ex-date, not yet paid
-  tax: { year: number; realized: number; paid: number } // this tax year's realised result
-  totals: { fees: number; dividends: number; tax: number } // the portfolio's running costs and income
   marks: Mark[] // one per day, oldest first
-  trades: Trade[] // oldest first
   journal: JournalEntry[] // oldest first
   lastReviewDate: string | null
   streak: Record<string, number> // stock id → consecutive reviews on the buy list
-  avoid: Record<string, string> // stock id → the date its buy order was cancelled
 }
 
 export interface CorporateEvent {
@@ -212,24 +226,51 @@ export function maxUnits(budget: number, price: number): number {
 }
 
 /**
- * Split `budget` ₪ over stocks at these ₪ prices: an equal share each, in whole shares,
- * then the leftover one share at a time to whichever position has the least money in it.
+ * Split `budget` ₪ over stocks at these ₪ prices: each gets its share (equal unless
+ * `weights` says otherwise) in whole shares, then the leftover goes one share at a time to
+ * whichever position is furthest below its share.
  */
-export function allocate(budget: number, prices: number[]): number[] {
+export function allocate(budget: number, prices: number[], weights?: number[]): number[] {
   const n = prices.length
   if (n === 0) return []
-  const units = prices.map((p) => maxUnits(budget / n, p))
+  const target = prices.map((_, i) => budget * (weights ? weights[i] : 1 / n))
+  const units = prices.map((p, i) => maxUnits(target[i], p))
   let left = budget - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)
+  const short = (i: number) => target[i] - units[i] * prices[i]
   for (;;) {
     let pick = -1
     for (let i = 0; i < n; i++) {
       const extra = costOf(units[i] + 1, prices[i]) - costOf(units[i], prices[i])
       if (extra > left + 1e-9) continue
-      if (pick < 0 || units[i] * prices[i] < units[pick] * prices[pick]) pick = i
+      if (pick < 0 || short(i) > short(pick)) pick = i
     }
     if (pick < 0) return units
     left -= costOf(units[pick] + 1, prices[pick]) - costOf(units[pick], prices[pick])
     units[pick]++
+  }
+}
+
+/**
+ * Shares of the money in proportion to potential, no stock above `RULES.maxWeight` (what a
+ * capped stock gives up is shared out among the others). A stock without a potential figure
+ * gets the average.
+ */
+export function potentialWeights(potentials: (number | null)[]): number[] {
+  const known = potentials.filter((v): v is number => v != null && v > 0)
+  const mean = known.length ? known.reduce((a, b) => a + b, 0) / known.length : 1
+  const raw = potentials.map((v) => (v != null && v > 0 ? v : mean))
+  const total = raw.reduce((a, b) => a + b, 0)
+  const w = raw.map((v) => v / total)
+  const cap = RULES.maxWeight
+  if (w.length * cap < 1) return w // too few stocks for the cap to hold
+  const capped = new Set<number>()
+  for (;;) {
+    const over = w.findIndex((v, i) => !capped.has(i) && v > cap + 1e-12)
+    if (over < 0) return w
+    capped.add(over)
+    const freeSum = w.reduce((sum, v, i) => (capped.has(i) ? sum : sum + v), 0)
+    const room = 1 - capped.size * cap
+    for (let i = 0; i < w.length; i++) w[i] = capped.has(i) ? cap : (w[i] / freeSum) * room
   }
 }
 
@@ -286,16 +327,17 @@ export function whyNot({ stock: s, result: r }: ScreenedStock): string {
   return out.join(' · ')
 }
 
-export function holdingsValue(e: Experiment): number {
+export function holdingsValue(e: Book): number {
   return e.holdings.reduce((sum, h) => sum + (h.units * h.lastPrice) / 100, 0)
 }
-export const receivablesValue = (e: Experiment) => e.receivables.reduce((sum, r) => sum + r.amount, 0)
-export const portfolioValue = (e: Experiment) => e.cash + holdingsValue(e) + receivablesValue(e)
+export const receivablesValue = (e: Book) => e.receivables.reduce((sum, r) => sum + r.amount, 0)
+export const portfolioValue = (e: Book) => e.cash + holdingsValue(e) + receivablesValue(e)
 export const controlValue = (c: ControlPosition) => c.cash + (c.units * (c.lastPrice ?? 0)) / 100
 
 function mark(e: Experiment, date: string) {
   const m: Mark = {
     date, portfolio: round2(portfolioValue(e)), sp500: round2(controlValue(e.controls.sp500)), ta125: round2(controlValue(e.controls.ta125)),
+    ...(e.weighted ? { weighted: round2(portfolioValue(e.weighted)) } : {}),
   }
   const i = e.marks.findIndex((x) => x.date === date)
   if (i >= 0) e.marks[i] = m
@@ -305,32 +347,34 @@ function mark(e: Experiment, date: string) {
 const potText = (x: ScreenedStock) => (x.result.potential != null ? `פוטנציאל ${pct(x.result.potential)}` : `שינוי ברווח ${pct(x.result.profitGrowth)}`)
 
 interface Pick { x: ScreenedStock; reason: string }
+type Weighting = 'equal' | 'potential'
 
 /**
  * Buy orders are sized when they are placed, as a real order is: `available` ₪ split over
  * the picks at the last known prices gives each order its share count and its budget.
  */
-function placeBuys(e: Experiment, picks: Pick[], available: number, date: string, lines: JournalLine[]) {
+function placeBuys(e: Book, picks: Pick[], available: number, date: string, lines: JournalLine[], weighting: Weighting) {
   if (picks.length === 0) return
   const prices = picks.map(({ x }) => x.stock.price! / 100)
-  const units = allocate(available, prices)
+  const weights = weighting === 'potential' ? potentialWeights(picks.map(({ x }) => x.result.potential)) : picks.map(() => 1 / picks.length)
+  const units = allocate(available, prices, weights)
   const slack = Math.max(0, available - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)) / picks.length
   picks.forEach(({ x, reason }, i) => {
     const s = x.stock
     const amount = units[i] * prices[i]
     if (amount < RULES.minTrade) {
       e.avoid[s.id] = date
-      lines.push({ tone: 'note', id: s.id, name: s.name, text: `לא נשלחה פקודת קנייה: בחלק של ${nis(available / picks.length)} אי אפשר לקנות פוזיציה של ${nis(RULES.minTrade)} לפחות (מניה אחת עולה ${nis(prices[i], 2)}).` })
+      lines.push({ tone: 'note', id: s.id, name: s.name, text: `לא נשלחה פקודת קנייה: בחלק של ${nis(available * weights[i])} אי אפשר לקנות פוזיציה של ${nis(RULES.minTrade)} לפחות (מניה אחת עולה ${nis(prices[i], 2)}).` })
       return
     }
     e.orders.push({
       side: 'buy', id: s.id, name: s.name, placed: date, reason, tries: 0, potential: x.result.potential,
       units: units[i], budget: round2(costOf(units[i], prices[i]) + slack), planPrice: s.price!,
     })
-    lines.push({ tone: 'order', id: s.id, name: s.name, text: `פקודת קנייה ל-${num(units[i])} מניות בנעילה של יום המסחר הבא (${reason}): כ-${nis(amount)} לפי השער האחרון, ${num(s.price!)}, ועוד עמלה ${nis(commission(amount), 2)}. ${potText(x)}, מכפיל ${s.pe}.` })
+    lines.push({ tone: 'order', id: s.id, name: s.name, text: `פקודת קנייה ל-${num(units[i])} מניות בנעילה של יום המסחר הבא (${reason}): כ-${nis(amount)}${weighting === 'potential' ? `, ${pct(weights[i], { signed: false })} מהכסף,` : ''} לפי השער האחרון, ${num(s.price!)}, ועוד עמלה ${nis(commission(amount), 2)}. ${potText(x)}, מכפיל ${s.pe}.` })
   })
 }
-function placeSell(e: Experiment, h: Holding, date: string, reason: string, lines: JournalLine[], text: string) {
+function placeSell(e: Book, h: Holding, date: string, reason: string, lines: JournalLine[], text: string) {
   e.orders.push({ side: 'sell', id: h.id, name: h.name, placed: date, reason, tries: 0, potential: null, units: h.units, planPrice: h.lastPrice })
   lines.push({ tone: 'order', id: h.id, name: h.name, text: `פקודת מכירה לכל ${num(h.units)} המניות בנעילה של יום המסחר הבא, כ-${nis((h.units * h.lastPrice) / 100)} לפי השער האחרון. ${text}` })
 }
@@ -339,7 +383,7 @@ function placeSell(e: Experiment, h: Holding, date: string, reason: string, line
  * Orders placed before orders carried a quantity get one now, at the latest prices.
  * Returns the buy orders it sized.
  */
-export function sizeOrders(e: Experiment, priceOf: (id: number) => number | null): Order[] {
+export function sizeOrders(e: Book, priceOf: (id: number) => number | null): Order[] {
   for (const o of e.orders) {
     const h = o.side === 'sell' && o.units == null ? e.holdings.find((k) => k.id === o.id) : null
     if (h) Object.assign(o, { units: h.units, planPrice: h.lastPrice })
@@ -356,8 +400,10 @@ export function sizeOrders(e: Experiment, priceOf: (id: number) => number | null
 
 // ---------- filling yesterday's orders at today's close ----------
 
-function fillOrders(e: Experiment, byId: Map<number, ScreenedStock>, date: string, lines: JournalLine[]) {
-  const keep: Order[] = []
+function fillOrders(e: Book, byId: Map<number, ScreenedStock>, date: string, lines: JournalLine[]) {
+  // an order never fills on the day it was placed: that day's close was already known
+  const keep: Order[] = e.orders.filter((o) => o.placed >= date)
+  const due = e.orders.filter((o) => o.placed < date)
   const wait = (o: Order, why: string) => {
     o.tries++
     if (o.side === 'buy' && o.tries >= RULES.buyOrderDays) {
@@ -372,7 +418,7 @@ function fillOrders(e: Experiment, byId: Map<number, ScreenedStock>, date: strin
     `מחזור המסחר היום ${nis((s.turnover ?? 0) * 1000)}, והפקודה (${nis(value)}) גדולה מ-${ltr(`${Math.round(RULES.maxShareOfTurnover * 100)}%`)} ממנו.`
 
   // sales first: their proceeds pay for the purchases
-  for (const o of e.orders.filter((o) => o.side === 'sell')) {
+  for (const o of due.filter((o) => o.side === 'sell')) {
     const h = e.holdings.find((x) => x.id === o.id)
     if (!h) continue
     const x = byId.get(o.id)
@@ -384,9 +430,9 @@ function fillOrders(e: Experiment, byId: Map<number, ScreenedStock>, date: strin
     const fee = commission(amount)
     const profit = amount - fee - h.cost
     e.tax.realized += profit
-    const due = RULES.taxRate * Math.max(0, e.tax.realized)
-    const tax = due - e.tax.paid
-    e.tax.paid = due
+    const owedTax = RULES.taxRate * Math.max(0, e.tax.realized)
+    const tax = owedTax - e.tax.paid
+    e.tax.paid = owedTax
     e.cash += amount - fee - tax
     e.totals.fees += fee
     e.totals.tax += tax
@@ -397,7 +443,7 @@ function fillOrders(e: Experiment, byId: Map<number, ScreenedStock>, date: strin
   }
 
   // purchases: the quantity that was ordered, as far as the order's budget and the cash allow at today's price
-  for (const o of e.orders.filter((o) => o.side === 'buy')) {
+  for (const o of due.filter((o) => o.side === 'buy')) {
     const x = byId.get(o.id)
     if (!x || !usable(x)) { wait(o, 'אין נתוני מסחר מביזפורטל.'); continue }
     const price = x.stock.price!
@@ -442,7 +488,7 @@ function fillControls(e: Experiment, date: string, lines: JournalLine[]) {
 }
 
 /** Dividends: a claim from the ex-date (when the price drops by it), cash on the payment date. */
-function income(e: Experiment, market: Market, date: string, lines: JournalLine[]) {
+function income(e: Book, market: Market, date: string, lines: JournalLine[]) {
   for (const h of e.holdings) {
     for (const ev of market.events[h.id] ?? []) {
       if (ev.exDate <= h.buyDate || ev.exDate > date || h.exDates.includes(ev.exDate)) continue
@@ -468,23 +514,35 @@ function income(e: Experiment, market: Market, date: string, lines: JournalLine[
 
 // ---------- the daily step ----------
 
+function newBook(date: string): Book {
+  return {
+    cash: RULES.initial, holdings: [], orders: [], receivables: [],
+    tax: { year: parseInt(date.slice(0, 4), 10), realized: 0, paid: 0 },
+    totals: { fees: 0, dividends: 0, tax: 0 }, trades: [], avoid: {},
+  }
+}
+
+const weightedIntro = (n: number) =>
+  `אותן ${n} מניות ואותם כללים, אבל הכסף מתחלק לפי הפוטנציאל של כל מניה, לא יותר מ-${ltr(`${Math.round(RULES.maxWeight * 100)}%`)} למניה אחת`
+
 function open(snap: Snapshot, market: Market, date: string, list: ScreenedStock[], replaced: boolean): Experiment {
   const control = (price: number | null): ControlPosition => ({ units: 0, cash: RULES.initial, buyDate: null, buyPrice: null, fee: 0, lastPrice: price, reviewPrice: price })
+  const weighted = newBook(date)
   const e: Experiment = {
-    version: 2, startedAt: snap.takenAt, startDate: date, initial: RULES.initial, cash: RULES.initial,
-    holdings: [], orders: [],
+    version: 2, startedAt: snap.takenAt, startDate: date, initial: RULES.initial,
+    ...newBook(date),
+    weighted,
     controls: { sp500: control(market.sp500), ta125: control(market.ta125) },
-    receivables: [],
-    tax: { year: parseInt(date.slice(0, 4), 10), realized: 0, paid: 0 },
-    totals: { fees: 0, dividends: 0, tax: 0 },
-    marks: [], trades: [], journal: [], lastReviewDate: date,
+    marks: [], journal: [], lastReviewDate: date,
     streak: Object.fromEntries(list.map((x) => [x.stock.id, 1])),
-    avoid: {},
   }
   const lines: JournalLine[] = []
+  const wlines: JournalLine[] = []
   const per = RULES.initial / RULES.positions
   const deep = list.filter((x) => liquid(x.stock, per) && affordable(x.stock, per))
-  placeBuys(e, deep.slice(0, RULES.positions).map((x) => ({ x, reason: 'פתיחת התיק' })), e.cash, date, lines)
+  const picks = deep.slice(0, RULES.positions).map((x) => ({ x, reason: 'פתיחת התיק' }))
+  placeBuys(e, picks, e.cash, date, lines, 'equal')
+  placeBuys(weighted, picks, weighted.cash, date, wlines, 'potential')
   const passed = list.slice(0, list.indexOf(deep[Math.min(RULES.positions, deep.length) - 1]) + 1).filter((x) => !deep.includes(x))
   const dear = passed.filter((x) => !affordable(x.stock, per))
   const skipped = passed.filter((x) => !dear.includes(x))
@@ -498,9 +556,160 @@ function open(snap: Snapshot, market: Market, date: string, list: ScreenedStock[
     date, takenAt: snap.takenAt, kind: 'start',
     headline: `הניסוי נפתח: ${nis(RULES.initial)} במזומן, ופקודות קנייה ל-${e.orders.length} המניות הראשונות ברשימת הקנייה (מתוך ${list.length})`,
     lines,
+    weightedHeadline: weightedIntro(weighted.orders.length),
+    weighted: wlines,
   })
   mark(e, date)
   return e
+}
+
+/** The second portfolio joins an experiment that started without it: the same stocks, its own ₪10,000. */
+function joinWeighted(e: Experiment, byId: Map<number, ScreenedStock>, date: string) {
+  const b = newBook(date)
+  const ids = [...new Set([...e.orders.filter((o) => o.side === 'buy').map((o) => o.id), ...e.holdings.map((h) => h.id)])]
+  const picks = ids.flatMap((id) => {
+    const x = byId.get(id)
+    return x && usable(x) ? [{ x, reason: 'פתיחת התיק' }] : []
+  })
+  const lines: JournalLine[] = [
+    { tone: 'note', text: `נוסף לניסוי תיק שני עם ${nis(RULES.initial)} משלו, כדי לבדוק אם גודל הפוטנציאל חשוב: מניה עם פוטנציאל כפול מקבלת סכום כפול.` },
+  ]
+  placeBuys(b, picks, b.cash, date, lines, 'potential')
+  e.weighted = b
+  const entry = e.journal.at(-1)
+  if (entry) {
+    entry.weightedHeadline ??= weightedIntro(b.orders.length)
+    entry.weighted = [...(entry.weighted ?? []), ...lines]
+  }
+}
+
+interface Day {
+  date: string
+  byId: Map<number, ScreenedStock>
+  list: ScreenedStock[] // today's buy list
+  seasoned: ScreenedStock[] // on the list long enough to be bought
+  streak: Record<string, number>
+  market: Market
+}
+
+/** One portfolio's evening: fill yesterday's orders, collect dividends, review every holding, place new orders. Returns the day's headline. */
+function reviewBook(b: Book, day: Day, weighting: Weighting, lines: JournalLine[], afterFills?: () => void): string {
+  const { date, byId, list, seasoned } = day
+  const year = parseInt(date.slice(0, 4), 10)
+  if (year !== b.tax.year) b.tax = { year, realized: Math.min(0, b.tax.realized), paid: 0 } // a loss carries into the new year
+  const before = b.trades.length
+
+  fillOrders(b, byId, date, lines)
+  afterFills?.()
+  income(b, day.market, date, lines)
+
+  const selling = () => new Set(b.orders.filter((o) => o.side === 'sell').map((o) => o.id))
+  const soldToday = new Set(b.trades.slice(before).filter((t) => t.side === 'sell').map((t) => t.id))
+
+  for (const h of b.holdings) {
+    const x = byId.get(h.id)
+    if (!x || !usable(x)) {
+      lines.push({ tone: 'note', id: h.id, name: h.name, text: 'אין נתונים מביזפורטל היום; השער האחרון נשמר ואין החלטה.' })
+      continue
+    }
+    const price = x.stock.price!
+    if (h.buyDate !== date && x.stock.changePct != null && !h.exDates.includes(date)) {
+      const moved = price / h.reviewPrice - 1
+      if (Math.abs(moved - x.stock.changePct / 100) > 0.03)
+        lines.push({ tone: 'note', id: h.id, name: h.name, text: `השער זז ${pct(moved)} מאז הבדיקה הקודמת, אבל ביזפורטל מדווח שינוי יומי של ${pct(x.stock.changePct / 100)}. ייתכן פיצול, הטבה או יום שחסר; לבדוק ידנית.` })
+    }
+    h.reviewPrice = price
+    if (selling().has(h.id)) continue
+
+    const r = x.result
+    const newReport = r.latestPeriod != null && r.latestPeriod !== h.period
+    if (newReport) h.period = r.latestPeriod
+    const report = newReport ? `דוח חדש (${r.latestPeriod}): ` : ''
+    if (r.buy) {
+      if (h.offDays > 0) lines.push({ tone: 'hold', id: h.id, name: h.name, text: `${report}חזרה לרשימת הקנייה, נשארת בתיק.` })
+      else if (newReport) lines.push({ tone: 'hold', id: h.id, name: h.name, text: `${report}עדיין לקנות${r.potential != null ? `, פוטנציאל ${pct(r.potential)}` : ''}. נשארת בתיק.` })
+      h.offDays = 0
+      continue
+    }
+    h.offDays++
+    const why = whyNot(x)
+    if (h.offDays >= RULES.offListDays) {
+      placeSell(b, h, date, `מחוץ לרשימת הקנייה ${RULES.offListDays} בדיקות ברצף: ${why}`, lines, `${report}${RULES.offListDays} בדיקות ברצף מחוץ לרשימת הקנייה. ${why}.`)
+    } else {
+      lines.push({ tone: 'watch', id: h.id, name: h.name, text: `${report}ירדה מרשימת הקנייה (בדיקה ${h.offDays} מתוך ${RULES.offListDays} לפני מכירה). ${why}.` })
+    }
+  }
+
+  const held = new Set(b.holdings.map((h) => h.id))
+  const ordered = () => new Set(b.orders.map((o) => o.id))
+  const avoided = (id: number) => b.avoid[id] != null && (Date.parse(date) - Date.parse(b.avoid[id])) / 86_400_000 < RULES.avoidDays
+  const free = (x: ScreenedStock) => !held.has(x.stock.id) && !ordered().has(x.stock.id) && !soldToday.has(x.stock.id) && !avoided(x.stock.id)
+  const slotValue = portfolioValue(b) / RULES.positions // roughly what one position is worth
+  const deep = (x: ScreenedStock) => liquid(x.stock, slotValue) && affordable(x.stock, slotValue)
+
+  // swap: potential that has played out makes room for potential that has not
+  const pot = (id: number) => byId.get(id)?.result.potential ?? null
+  const weakest = b.holdings
+    .filter((h) => h.offDays === 0 && pot(h.id) != null && !selling().has(h.id))
+    .sort((x, y) => pot(x.id)! - pot(y.id)!)[0]
+  const outside = list.filter((x) => free(x) && x.result.potential != null).sort((x, y) => y.result.potential! - x.result.potential!)
+  const best = outside.find((x) => seasoned.includes(x) && deep(x))
+  const fresh = outside.find((x) => deep(x) && !seasoned.includes(x))
+  if (weakest && fresh && (!best || fresh.result.potential! > best.result.potential!) && fresh.result.potential! - pot(weakest.id)! >= RULES.swapGap)
+    lines.push({ tone: 'note', id: fresh.stock.id, name: fresh.stock.name, text: `חדשה ברשימת הקנייה, פוטנציאל ${pct(fresh.result.potential)} (בדיקה ${day.streak[fresh.stock.id]} מתוך ${RULES.onListDays} לפני שאפשר לקנות).` })
+  const picks: Pick[] = []
+  if (weakest && best) {
+    const gap = best.result.potential! - pot(weakest.id)!
+    if (gap >= RULES.swapGap && b.orders.length === 0) {
+      const was = weakest.buyPotential != null ? `נקנתה בפוטנציאל ${pct(weakest.buyPotential)}, נשאר ${pct(pot(weakest.id))}` : `נשאר פוטנציאל ${pct(pot(weakest.id))}`
+      placeSell(b, weakest, date, `החלפה: ל-${best.stock.name} פוטנציאל גבוה ב-${Math.round(gap * 100)} נק׳`, lines, `החלפה לטובת ${best.stock.name}: ${was}, ול-${best.stock.name} ${pct(best.result.potential)}.`)
+      picks.push({ x: best, reason: `במקום ${weakest.name}` })
+    } else if (gap >= RULES.swapGap) {
+      lines.push({ tone: 'note', text: `יש מקום להחלפה (${best.stock.name}, ${pct(best.result.potential)}, מול ${weakest.name}, ${pct(pot(weakest.id))}), אבל קודם ממתינים לביצוע הפקודות הפתוחות.` })
+    } else if (gap > 0) {
+      lines.push({ tone: 'note', text: `המועמדת הבאה מחוץ לתיק: ${best.stock.name} (פוטנציאל ${pct(best.result.potential)}) מול החלשה בתיק, ${weakest.name} (${pct(pot(weakest.id))}). פער של ${Math.round(gap * 100)} נק׳, פחות מ-${Math.round(RULES.swapGap * 100)}: לא מחליפים.` })
+    } else {
+      lines.push({ tone: 'note', text: `אין מה להחליף: למועמדת הטובה מחוץ לתיק, ${best.stock.name}, פוטנציאל ${pct(best.result.potential)}, לא יותר מהחלשה בתיק, ${weakest.name} (${pct(pot(weakest.id))}).` })
+    }
+  }
+
+  // refill: open places get the next stocks on the list, paid from cash and from sales on their way
+  const staying = b.holdings.filter((h) => !selling().has(h.id)).length
+  const buying = b.orders.filter((o) => o.side === 'buy').length + picks.length
+  const incoming = b.holdings
+    .filter((h) => selling().has(h.id))
+    .reduce((sum, h) => sum + (h.units * h.lastPrice) / 100 - commission((h.units * h.lastPrice) / 100), 0)
+  const reserved = b.orders.reduce((sum, o) => sum + (o.side === 'buy' ? (o.budget ?? 0) : 0), 0)
+  const available = b.cash + incoming - reserved
+  let slots = RULES.positions - staying - buying
+  if (slots > 0 && available / (slots + picks.length) >= RULES.minTrade) {
+    for (const x of seasoned.filter(free).filter(deep)) {
+      if (slots <= 0) break
+      if (picks.some((k) => k.x === x)) continue
+      picks.push({ x, reason: 'מקום פנוי בתיק' })
+      slots--
+    }
+    if (slots > 0) lines.push({ tone: 'note', text: `${slots === 1 ? 'מקום אחד פנוי' : `${slots} מקומות פנויים`} בתיק, ואין ברשימת הקנייה מניה שאינה בתיק, ותיקה מספיק ונסחרת מספיק. המזומן ממתין.` })
+  }
+  placeBuys(b, picks, available, date, lines, weighting)
+
+  const done = b.trades.slice(before)
+  const names = (side: 'buy' | 'sell') => done.filter((t) => t.side === side).map((t) => t.name)
+  const placed = b.orders.filter((o) => o.placed === date)
+  const parts = [
+    names('sell').length ? `נמכרו: ${names('sell').join(', ')}` : '',
+    names('buy').length ? (names('buy').length > 4 ? `נקנו ${names('buy').length} מניות` : `נקנו: ${names('buy').join(', ')}`) : '',
+    placed.length ? `פקודות חדשות: ${placed.map((o) => `${o.side === 'buy' ? 'קנייה' : 'מכירה'} ${o.name}`).join(', ')}` : '',
+  ].filter(Boolean)
+  const watching = b.holdings.filter((h) => h.offDays > 0 && !selling().has(h.id)).length
+  const waiting = b.orders.length - placed.length
+  return parts.length
+    ? parts.join(' · ')
+    : waiting
+      ? `אין פעולות. ${waiting === 1 ? 'פקודה אחת ממתינה' : `${waiting} פקודות ממתינות`} לביצוע`
+      : watching
+        ? `אין פעולות. ${watching === 1 ? 'מניה אחת' : `${watching} מניות`} במעקב לפני מכירה`
+        : `אין פעולות. כל ${b.holdings.length} המניות עדיין ברשימת הקנייה`
 }
 
 export function step(prev: Experiment | null, snap: Snapshot, market: Market): { exp: Experiment; action: StepAction } {
@@ -519,143 +728,37 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
   const sized = sizeOrders(e, priceOf)
   if (sized.length && e.journal.length)
     e.journal.at(-1)!.lines.push({ tone: 'note', text: `כמויות לפקודות הקנייה, לפי השער האחרון: ${sized.map((o) => `${o.name} ${num(o.units!)} מניות (כ-${nis((o.units! * o.planPrice!) / 100)})`).join(', ')}.` })
+  if (!e.weighted) joinWeighted(e, byId, date)
+  const weighted = e.weighted!
+  const books: Book[] = [e, weighted]
 
   // A weekday on which nothing moved at all is an exchange holiday: nothing fills, nothing is decided.
   const funds = (Object.keys(CONTROLS) as ControlKey[]).map((k) => ({ c: e.controls[k], now: market[k] }))
   const still =
-    funds.every(({ c, now }) => c.reviewPrice != null && now === c.reviewPrice) && e.holdings.every((h) => priceOf(h.id) === h.reviewPrice)
+    funds.every(({ c, now }) => c.reviewPrice != null && now === c.reviewPrice) &&
+    books.every((b) => b.holdings.every((h) => priceOf(h.id) === h.reviewPrice))
   const review = afterClose(snap.takenAt) && e.lastReviewDate !== date && !still
 
   for (const { c, now } of funds) if (now) c.lastPrice = now
-  for (const h of e.holdings) h.lastPrice = priceOf(h.id) ?? h.lastPrice
+  for (const b of books) for (const h of b.holdings) h.lastPrice = priceOf(h.id) ?? h.lastPrice
 
   if (review) {
-    const year = parseInt(date.slice(0, 4), 10)
-    if (year !== e.tax.year) e.tax = { year, realized: Math.min(0, e.tax.realized), paid: 0 } // a loss carries into the new year
-    const lines: JournalLine[] = []
-    const before = e.trades.length
-
-    fillOrders(e, byId, date, lines)
-    fillControls(e, date, lines)
-    income(e, market, date, lines)
-
-    const selling = () => new Set(e.orders.filter((o) => o.side === 'sell').map((o) => o.id))
-    const soldToday = new Set(e.trades.slice(before).filter((t) => t.side === 'sell').map((t) => t.id))
-
-    for (const h of e.holdings) {
-      const x = byId.get(h.id)
-      if (!x || !usable(x)) {
-        lines.push({ tone: 'note', id: h.id, name: h.name, text: 'אין נתונים מביזפורטל היום; השער האחרון נשמר ואין החלטה.' })
-        continue
-      }
-      const price = x.stock.price!
-      if (h.buyDate !== date && x.stock.changePct != null && !h.exDates.includes(date)) {
-        const moved = price / h.reviewPrice - 1
-        if (Math.abs(moved - x.stock.changePct / 100) > 0.03)
-          lines.push({ tone: 'note', id: h.id, name: h.name, text: `השער זז ${pct(moved)} מאז הבדיקה הקודמת, אבל ביזפורטל מדווח שינוי יומי של ${pct(x.stock.changePct / 100)}. ייתכן פיצול, הטבה או יום שחסר; לבדוק ידנית.` })
-      }
-      h.reviewPrice = price
-      if (selling().has(h.id)) continue
-
-      const r = x.result
-      const newReport = r.latestPeriod != null && r.latestPeriod !== h.period
-      if (newReport) h.period = r.latestPeriod
-      const report = newReport ? `דוח חדש (${r.latestPeriod}): ` : ''
-      if (r.buy) {
-        if (h.offDays > 0) lines.push({ tone: 'hold', id: h.id, name: h.name, text: `${report}חזרה לרשימת הקנייה, נשארת בתיק.` })
-        else if (newReport) lines.push({ tone: 'hold', id: h.id, name: h.name, text: `${report}עדיין לקנות${r.potential != null ? `, פוטנציאל ${pct(r.potential)}` : ''}. נשארת בתיק.` })
-        h.offDays = 0
-        continue
-      }
-      h.offDays++
-      const why = whyNot(x)
-      if (h.offDays >= RULES.offListDays) {
-        placeSell(e, h, date, `מחוץ לרשימת הקנייה ${RULES.offListDays} בדיקות ברצף: ${why}`, lines, `${report}${RULES.offListDays} בדיקות ברצף מחוץ לרשימת הקנייה. ${why}.`)
-      } else {
-        lines.push({ tone: 'watch', id: h.id, name: h.name, text: `${report}ירדה מרשימת הקנייה (בדיקה ${h.offDays} מתוך ${RULES.offListDays} לפני מכירה). ${why}.` })
-      }
-    }
-    for (const { c } of funds) c.reviewPrice = c.lastPrice
-
     // only stocks that have stayed on the list long enough can be bought
     e.streak = Object.fromEntries(list.map((x) => [x.stock.id, (e.streak[x.stock.id] ?? 0) + 1]))
-    const seasoned = list.filter((x) => e.streak[x.stock.id] >= RULES.onListDays)
-    const held = new Set(e.holdings.map((h) => h.id))
-    const ordered = () => new Set(e.orders.map((o) => o.id))
-    const avoided = (id: number) => e.avoid[id] != null && (Date.parse(date) - Date.parse(e.avoid[id])) / 86_400_000 < RULES.avoidDays
-    const free = (x: ScreenedStock) => !held.has(x.stock.id) && !ordered().has(x.stock.id) && !soldToday.has(x.stock.id) && !avoided(x.stock.id)
-    const slotValue = portfolioValue(e) / RULES.positions // roughly what one position is worth
-    const deep = (x: ScreenedStock) => liquid(x.stock, slotValue) && affordable(x.stock, slotValue)
-
-    // swap: potential that has played out makes room for potential that has not
-    const pot = (id: number) => byId.get(id)?.result.potential ?? null
-    const weakest = e.holdings
-      .filter((h) => h.offDays === 0 && pot(h.id) != null && !selling().has(h.id))
-      .sort((a, b) => pot(a.id)! - pot(b.id)!)[0]
-    const outside = list.filter((x) => free(x) && x.result.potential != null).sort((a, b) => b.result.potential! - a.result.potential!)
-    const best = outside.find((x) => seasoned.includes(x) && deep(x))
-    const fresh = outside.find((x) => deep(x) && !seasoned.includes(x))
-    if (weakest && fresh && (!best || fresh.result.potential! > best.result.potential!) && fresh.result.potential! - pot(weakest.id)! >= RULES.swapGap)
-      lines.push({ tone: 'note', id: fresh.stock.id, name: fresh.stock.name, text: `חדשה ברשימת הקנייה, פוטנציאל ${pct(fresh.result.potential)} (בדיקה ${e.streak[fresh.stock.id]} מתוך ${RULES.onListDays} לפני שאפשר לקנות).` })
-    const picks: Pick[] = []
-    if (weakest && best) {
-      const gap = best.result.potential! - pot(weakest.id)!
-      if (gap >= RULES.swapGap && e.orders.length === 0) {
-        const was = weakest.buyPotential != null ? `נקנתה בפוטנציאל ${pct(weakest.buyPotential)}, נשאר ${pct(pot(weakest.id))}` : `נשאר פוטנציאל ${pct(pot(weakest.id))}`
-        placeSell(e, weakest, date, `החלפה: ל-${best.stock.name} פוטנציאל גבוה ב-${Math.round(gap * 100)} נק׳`, lines, `החלפה לטובת ${best.stock.name}: ${was}, ול-${best.stock.name} ${pct(best.result.potential)}.`)
-        picks.push({ x: best, reason: `במקום ${weakest.name}` })
-      } else if (gap >= RULES.swapGap) {
-        lines.push({ tone: 'note', text: `יש מקום להחלפה (${best.stock.name}, ${pct(best.result.potential)}, מול ${weakest.name}, ${pct(pot(weakest.id))}), אבל קודם ממתינים לביצוע הפקודות הפתוחות.` })
-      } else if (gap > 0) {
-        lines.push({ tone: 'note', text: `המועמדת הבאה מחוץ לתיק: ${best.stock.name} (פוטנציאל ${pct(best.result.potential)}) מול החלשה בתיק, ${weakest.name} (${pct(pot(weakest.id))}). פער של ${Math.round(gap * 100)} נק׳, פחות מ-${Math.round(RULES.swapGap * 100)}: לא מחליפים.` })
-      } else {
-        lines.push({ tone: 'note', text: `אין מה להחליף: למועמדת הטובה מחוץ לתיק, ${best.stock.name}, פוטנציאל ${pct(best.result.potential)}, לא יותר מהחלשה בתיק, ${weakest.name} (${pct(pot(weakest.id))}).` })
-      }
-    }
-
-    // refill: open places get the next stocks on the list, paid from cash and from sales on their way
-    const staying = e.holdings.filter((h) => !selling().has(h.id)).length
-    const buying = e.orders.filter((o) => o.side === 'buy').length + picks.length
-    const incoming = e.holdings
-      .filter((h) => selling().has(h.id))
-      .reduce((sum, h) => sum + (h.units * h.lastPrice) / 100 - commission((h.units * h.lastPrice) / 100), 0)
-    const reserved = e.orders.reduce((sum, o) => sum + (o.side === 'buy' ? (o.budget ?? 0) : 0), 0)
-    const available = e.cash + incoming - reserved
-    let slots = RULES.positions - staying - buying
-    if (slots > 0 && available / (slots + picks.length) >= RULES.minTrade) {
-      for (const x of seasoned.filter(free).filter(deep)) {
-        if (slots <= 0) break
-        if (picks.some((k) => k.x === x)) continue
-        picks.push({ x, reason: 'מקום פנוי בתיק' })
-        slots--
-      }
-      if (slots > 0) lines.push({ tone: 'note', text: `${slots === 1 ? 'מקום אחד פנוי' : `${slots} מקומות פנויים`} בתיק, ואין ברשימת הקנייה מניה שאינה בתיק, ותיקה מספיק ונסחרת מספיק. המזומן ממתין.` })
-    }
-    placeBuys(e, picks, available, date, lines)
-
-    const done = e.trades.slice(before)
-    const names = (side: 'buy' | 'sell') => done.filter((t) => t.side === side).map((t) => t.name)
-    const placed = e.orders.filter((o) => o.placed === date)
-    const parts = [
-      names('sell').length ? `נמכרו: ${names('sell').join(', ')}` : '',
-      names('buy').length ? (names('buy').length > 4 ? `נקנו ${names('buy').length} מניות` : `נקנו: ${names('buy').join(', ')}`) : '',
-      placed.length ? `פקודות חדשות: ${placed.map((o) => `${o.side === 'buy' ? 'קנייה' : 'מכירה'} ${o.name}`).join(', ')}` : '',
-    ].filter(Boolean)
-    const watching = e.holdings.filter((h) => h.offDays > 0 && !selling().has(h.id)).length
-    const waiting = e.orders.length - placed.length
-    const headline = parts.length
-      ? parts.join(' · ')
-      : waiting
-        ? `אין פעולות. ${waiting === 1 ? 'פקודה אחת ממתינה' : `${waiting} פקודות ממתינות`} לביצוע`
-        : watching
-          ? `אין פעולות. ${watching === 1 ? 'מניה אחת' : `${watching} מניות`} במעקב לפני מכירה`
-          : `אין פעולות. כל ${e.holdings.length} המניות עדיין ברשימת הקנייה`
-    e.journal.push({ date, takenAt: snap.takenAt, kind: 'review', headline, lines })
+    const day: Day = { date, byId, list, seasoned: list.filter((x) => e.streak[x.stock.id] >= RULES.onListDays), streak: e.streak, market }
+    const lines: JournalLine[] = []
+    const wlines: JournalLine[] = []
+    const headline = reviewBook(e, day, 'equal', lines, () => fillControls(e, date, lines))
+    const weightedHeadline = reviewBook(weighted, day, 'potential', wlines)
+    for (const { c } of funds) c.reviewPrice = c.lastPrice
+    e.journal.push({ date, takenAt: snap.takenAt, kind: 'review', headline, lines, weightedHeadline, weighted: wlines })
     e.lastReviewDate = date
   }
 
-  e.cash = round2(e.cash)
-  e.totals = { fees: round2(e.totals.fees), dividends: round2(e.totals.dividends), tax: round2(e.totals.tax) }
+  for (const b of books) {
+    b.cash = round2(b.cash)
+    b.totals = { fees: round2(b.totals.fees), dividends: round2(b.totals.dividends), tax: round2(b.totals.tax) }
+  }
   mark(e, date)
   return { exp: e, action: review ? 'reviewed' : 'marked' }
 }

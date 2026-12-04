@@ -23,7 +23,8 @@ export async function runExperiment(snap: Snapshot): Promise<ExperimentRun> {
   try {
     const prev = await getExperiment()
     const urls = new Map(snap.stocks.map((s) => [s.id, s.url]))
-    const held = prev?.version === 2 ? prev.holdings.flatMap((h) => (urls.has(h.id) ? [{ id: h.id, url: urls.get(h.id)! }] : [])) : []
+    const ids = prev?.version === 2 ? [...new Set([...prev.holdings, ...(prev.weighted?.holdings ?? [])].map((h) => h.id))] : []
+    const held = ids.flatMap((id) => (urls.has(id) ? [{ id, url: urls.get(id)! }] : []))
     const market = await fetchMarket(held)
     const { exp, action } = step(prev, snap, market)
     await saveExperiment(exp)

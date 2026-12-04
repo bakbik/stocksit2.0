@@ -28,6 +28,10 @@ shares only, 0.1% commission with a ₪5 minimum, no fill above 20% of the day's
 of withholding tax, 25% tax on realised gains. The control groups buy a real S&P 500 fund and a real
 TA-125 fund on the same terms and hold them.
 
+Two portfolios run side by side on the same stocks and the same rules: the experiment's own books put
+equal money in every stock, and `weighted` splits the money by each stock's potential (at most 20% in
+one stock), to test whether the size of the potential matters.
+
 Each refresh runs one step (`src/lib/experimentRun.ts`): prices are marked on every snapshot; orders
 fill and decisions are made once a day, on a snapshot taken after the Tel Aviv close. Fund prices and
 the holdings' dividend tables come from Bizportal (`src/lib/quotes.ts`). The state is one JSON

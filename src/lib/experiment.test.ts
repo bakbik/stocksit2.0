@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, sizeOrders, step,
+  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
   type CorporateEvent, type Experiment, type Market,
 } from './experiment'
 import { screenStock } from './screen'
@@ -93,7 +93,7 @@ test('start: nothing is bought yet. Orders wait for the next trading day', () =>
   }
   assert.ok(e.orders.reduce((sum, o) => sum + o.budget!, 0) <= RULES.initial + 0.01)
   assert.ok(e.journal[0].lines.some((l) => l.id === 1 && l.text.includes('פקודת קנייה ל-') && l.text.includes('מניות')))
-  assert.deepEqual(e.marks, [{ date: DAYS[0], portfolio: 10_000, sp500: 10_000, ta125: 10_000 }])
+  assert.deepEqual(e.marks, [{ date: DAYS[0], portfolio: 10_000, sp500: 10_000, ta125: 10_000, weighted: 10_000 }])
   assert.equal(e.journal[0].kind, 'start')
 })
 
@@ -375,4 +375,104 @@ test('step does not mutate the state it was given', () => {
   const copy = structuredClone(e0)
   step(e0, snap(at(2), base().map((s) => ({ ...s, price: 900 }))), market(2))
   assert.deepEqual(e0, copy)
+})
+
+// ---------- the second portfolio: money by potential ----------
+
+test('potential weights: in proportion, summing to one, capped at 20% with the excess shared out', () => {
+  const w = potentialWeights([0.6, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.15, 0.15])
+  near(w.reduce((a, b) => a + b, 0), 1, 1e-9)
+  near(w[1] / w[8], 2, 1e-9) // twice the potential, twice the money
+  assert.ok(w[0] <= 0.2 + 1e-9)
+
+  const capped = potentialWeights([1, 0.1, 0.1, 0.1, 0.1, 0.1])
+  near(capped[0], 0.2, 1e-9)
+  for (const v of capped.slice(1)) near(v, 0.16, 1e-9)
+
+  near(potentialWeights([0.4, null, 0.2])[1], 0.3 / 0.9, 1e-9) // no figure: the average
+  assert.deepEqual(potentialWeights([0.5]), [1]) // one stock: the cap cannot hold
+})
+
+test('allocate with weights: whole shares, inside the budget, close to each share of the money', () => {
+  const prices = [63.42, 1.973, 248.6, 26.89, 340.2]
+  const weights = [0.3, 0.25, 0.2, 0.15, 0.1]
+  const units = allocate(10_000, prices, weights)
+  const spent = units.reduce((sum, u, i) => sum + u * prices[i] + commission(u * prices[i]), 0)
+  assert.ok(spent <= 10_000)
+  units.forEach((u, i) => assert.ok(Math.abs(u * prices[i] - 10_000 * weights[i]) < prices[i] + 6, `${i}: ${u * prices[i]}`))
+})
+
+test('the weighted portfolio orders the same stocks, more money where the potential is higher', () => {
+  const e = start()
+  const w = e.weighted!
+  assert.deepEqual(w.orders.map((o) => o.id), e.orders.map((o) => o.id))
+  assert.equal(w.cash, RULES.initial)
+  const amount = (id: number) => {
+    const o = w.orders.find((k) => k.id === id)!
+    return o.units! * 10
+  }
+  // base(): s1 has 60% potential, s10 15% → four times the money, within a share or two
+  assert.ok(Math.abs(amount(1) / amount(10) - 4) < 0.15, `${amount(1)} / ${amount(10)}`)
+  assert.ok(w.orders.reduce((sum, o) => sum + o.budget!, 0) <= RULES.initial + 0.01)
+  assert.ok(amount(1) <= RULES.initial * RULES.maxWeight + 10)
+  assert.ok(e.journal[0].weighted!.some((l) => l.id === 1 && l.text.includes('מהכסף')))
+})
+
+test('both portfolios fill on the same day at the same prices, and each keeps its own books', () => {
+  const e = run(start(), 1, 1)
+  const w = e.weighted!
+  assert.deepEqual(w.holdings.map((h) => h.id).sort((a, b) => a - b), ids(e))
+  for (const h of w.holdings) assert.equal(h.buyPrice, e.holdings.find((k) => k.id === h.id)!.buyPrice)
+  assert.ok(w.holdings.find((h) => h.id === 1)!.units > e.holdings.find((h) => h.id === 1)!.units)
+  assert.ok(w.holdings.find((h) => h.id === 10)!.units < e.holdings.find((h) => h.id === 10)!.units)
+  near(w.totals.fees, 50)
+  near(portfolioValue(w), 10_000 - 50)
+  near(e.marks.at(-1)!.weighted!, 10_000 - 50)
+  assert.match(last(e).weightedHeadline!, /נקנו 10 מניות/)
+  assert.equal(last(e).weighted!.filter((l) => l.tone === 'buy').length, 10)
+  assert.equal(last(e).lines.filter((l) => l.tone === 'buy').length, 10)
+})
+
+test('the two portfolios diverge when the stock with the big potential moves', () => {
+  // s1 (60% potential) gains 20% after the purchase
+  const up = (d: number) => (d >= 2 ? change(base(), 1, mk(1, 0.6, 1200)) : base())
+  const e = run(start(), 1, 2, up)
+  const m = e.marks.at(-1)!
+  assert.ok(m.weighted! > m.portfolio, `${m.weighted} vs ${m.portfolio}`)
+})
+
+test('the weighted portfolio sells and refills by the same rules, with its own cash and tax', () => {
+  const off = (d: number) => (d >= 2 ? change(base(), 10, mk(10, -0.05, 1200)) : base())
+  const e = run(start(), 1, 5, off)
+  const w = e.weighted!
+  assert.deepEqual(w.holdings.map((h) => h.id).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
+  const [mine, theirs] = [w, e].map((b) => b.trades.find((t) => t.side === 'sell')!)
+  assert.ok(mine.units < theirs.units) // s10 was its smallest position
+  near(mine.tax!, mine.profit! * 0.25)
+  near(w.totals.tax, mine.tax!)
+})
+
+test('an experiment that started without the second portfolio gets it on the next step, with the same stocks', () => {
+  const old = start()
+  delete old.weighted
+  delete old.journal[0].weighted
+  delete old.journal[0].weightedHeadline
+  const e = step(old, snap(SAT, base()), market(0)).exp // a weekend step is enough
+  const w = e.weighted!
+  assert.deepEqual(w.orders.map((o) => o.id), e.orders.map((o) => o.id))
+  assert.ok(w.orders.every((o) => Number.isInteger(o.units) && o.budget! > 0))
+  assert.equal(w.cash, RULES.initial)
+  assert.ok(e.journal[0].weighted!.some((l) => l.text.includes('נוסף לניסוי תיק שני')))
+  assert.equal(e.marks.at(-1)!.weighted, 10_000)
+  // and it fills with the first portfolio on the next trading day
+  const filled = run(e, 1, 1)
+  assert.equal(filled.weighted!.holdings.length, 10)
+
+  // if the first portfolio had already bought, the second orders what it holds
+  const late = run(start(), 1, 1)
+  delete late.weighted
+  const joined = step(late, snap(at(2), base()), market(2)).exp
+  assert.deepEqual(joined.weighted!.orders.map((o) => o.id).sort((a, b) => a - b), ids(late))
+  assert.equal(joined.weighted!.holdings.length, 0) // placed today, so not filled at today's close
+  assert.equal(run(joined, 3, 3).weighted!.holdings.length, 10)
 })
