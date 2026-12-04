@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, step,
+  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, sizeOrders, step,
   type CorporateEvent, type Experiment, type Market,
 } from './experiment'
 import { screenStock } from './screen'
@@ -85,12 +85,21 @@ test('start: nothing is bought yet. Orders wait for the next trading day', () =>
   assert.equal(e.holdings.length, 0)
   assert.deepEqual(e.orders.map((o) => o.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   assert.equal(e.cash, RULES.initial)
+  // every order names its share count and what it may spend; together they fit in the cash
+  for (const o of e.orders) {
+    assert.ok(Number.isInteger(o.units) && o.units! >= 99, String(o.units))
+    assert.equal(o.planPrice, 1000)
+    assert.ok(o.budget! >= o.units! * 10 + 5)
+  }
+  assert.ok(e.orders.reduce((sum, o) => sum + o.budget!, 0) <= RULES.initial + 0.01)
+  assert.ok(e.journal[0].lines.some((l) => l.id === 1 && l.text.includes('פקודת קנייה ל-') && l.text.includes('מניות')))
   assert.deepEqual(e.marks, [{ date: DAYS[0], portfolio: 10_000, sp500: 10_000, ta125: 10_000 }])
   assert.equal(e.journal[0].kind, 'start')
 })
 
 test('orders fill at the next close, at that day\'s prices, in whole shares, with commission', () => {
-  const monday = base().map((s) => ({ ...s, price: 1100 })) // everything opened 10% higher than when we decided
+  const monday = base().map((s) => ({ ...s, price: 1100 })) // everything closed 10% higher than when we decided
+  const ordered = start().orders
   const e = step(start(), snap(at(1), monday), market(1)).exp
   assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   assert.equal(e.orders.length, 0)
@@ -99,9 +108,14 @@ test('orders fill at the next close, at that day\'s prices, in whole shares, wit
     assert.equal(h.buyDate, DAYS[1])
     assert.ok(Number.isInteger(h.units))
     near(h.cost, h.units * 11 + 5)
+    // dearer than planned: fewer shares than ordered, so the order stays inside its budget
+    const o = ordered.find((k) => k.id === h.id)!
+    assert.ok(h.units < o.units! && h.cost <= o.budget!)
+    assert.equal(h.units, maxUnits(o.budget!, 11))
   }
+  assert.ok(last(e).lines.some((l) => l.tone === 'buy' && l.text.includes('הוזמנו')))
   near(e.totals.fees, 50)
-  assert.ok(e.cash >= 0 && e.cash < 11)
+  assert.ok(e.cash >= 0 && e.cash < 10 * 11 + 1)
   near(portfolioValue(e), 10_000 - 50)
   // the controls bought the same day, on the same terms
   for (const [c, price] of [[e.controls.sp500, 26010], [e.controls.ta125, 4001]] as const) {
@@ -111,6 +125,14 @@ test('orders fill at the next close, at that day\'s prices, in whole shares, wit
     assert.ok(c.cash < price / 100 + 10)
   }
   assert.match(last(e).headline, /נקנו 10 מניות/)
+})
+
+test('at the planned price, or below it, exactly the ordered number of shares is bought', () => {
+  for (const price of [1000, 900]) {
+    const ordered = start().orders
+    const e = step(start(), snap(at(1), base().map((s) => ({ ...s, price }))), market(1)).exp
+    for (const h of e.holdings) assert.equal(h.units, ordered.find((o) => o.id === h.id)!.units)
+  }
 })
 
 test('before the close and on weekends: prices are marked, nothing fills, nothing is decided', () => {
@@ -146,6 +168,9 @@ test('off the buy list three reviews in a row: a sell order, filled the day afte
 
   e = run(e, 4, 4, off) // third review: orders only
   assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['sell 10', 'buy 11'])
+  const [sell, buy] = e.orders
+  assert.equal(sell.units, e.holdings.find((x) => x.id === 10)!.units) // the whole holding
+  assert.ok(buy.units! > 0 && buy.budget! <= e.cash + sell.units! * 12) // sized on the cash the sale should bring
   assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   const h = e.holdings.find((x) => x.id === 10)!
 
@@ -157,7 +182,8 @@ test('off the buy list three reviews in a row: a sell order, filled the day afte
   near(sale.tax!, sale.profit! * 0.25)
   near(e.totals.tax, sale.tax!)
   const bought = e.holdings.find((x) => x.id === 11)!
-  assert.equal(bought.units, maxUnits(sale.amount - 5 - sale.tax! + (10_000 - 50 - 10 * 0 - e.trades.slice(0, 10).reduce((s, t) => s + t.amount, 0)), 10))
+  assert.ok(bought.units > 0 && Number.isInteger(bought.units))
+  assert.ok(e.cash >= 0)
   assert.match(last(e).headline, /נמכרו: s10 · נקנו: s11/)
 })
 
@@ -244,11 +270,27 @@ test('a sell order in a thin stock keeps waiting, and the holding stays in the b
   assert.deepEqual(e.orders.filter((o) => o.side === 'sell').map((o) => [o.id, o.tries]), [[10, 2]])
 })
 
-test('a share that costs more than the budget: the order is cancelled, the money stays', () => {
-  const e = run(start(), 1, 1, () => change(base(), 4, mk(4, 0.45, 250_000))) // ₪2,500 a share
-  assert.equal(e.holdings.some((h) => h.id === 4), false)
-  assert.equal(e.orders.length, 0)
-  assert.ok(last(e).lines.some((l) => l.id === 4 && l.text.includes('בוטלה')))
+test('a share that costs more than the money for one position is passed over', () => {
+  const dear = () => change(base(), 4, mk(4, 0.45, 250_000)) // ₪2,500 a share
+  const e0 = step(null, snap(at(0), dear()), market(0)).exp
+  assert.deepEqual(e0.orders.map((o) => o.id), [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]) // the next on the list takes its place
+  assert.ok(e0.journal[0].lines.some((l) => l.text.includes('דילגנו על s4') && l.text.includes('מניה אחת עולה יותר')))
+  assert.equal(run(e0, 1, 1, dear).holdings.length, 10)
+})
+
+test('an order from before orders carried a quantity is sized, and the journal says how', () => {
+  const legacy = start()
+  for (const o of legacy.orders) {
+    delete o.units
+    delete o.budget
+    delete o.planPrice
+  }
+  const copy = structuredClone(legacy)
+  assert.equal(sizeOrders(copy, () => 1000).length, 10)
+  assert.deepEqual(copy.orders.map((o) => o.units), start().orders.map((o) => o.units))
+  const e = step(legacy, snap(SAT, base()), market(0)).exp // any step sizes them, even a weekend one
+  assert.ok(e.orders.every((o) => Number.isInteger(o.units) && o.budget! > 0))
+  assert.ok(e.journal[0].lines.at(-1)!.text.includes('כמויות לפקודות הקנייה'))
 })
 
 test('dividends: a claim from the ex-date, cash on the payment date, net of tax; none for shares bought on the ex-date', () => {

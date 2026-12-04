@@ -2,7 +2,7 @@
 // State is written by the daily refresh (src/lib/experimentRun.ts); this page only reads it.
 import Link from 'next/link'
 import { ProfitChart } from '@/components/ProfitChart'
-import { CONTROLS, RULES, portfolioValue, receivablesValue, type JournalEntry, type Mark, type Tone } from '@/lib/experiment'
+import { CONTROLS, RULES, commission, maxUnits, portfolioValue, receivablesValue, sizeOrders, type JournalEntry, type Mark, type Tone } from '@/lib/experiment'
 import { dayLabel, pct, price, shekel } from '@/lib/format'
 import { screenAll } from '@/lib/screen'
 import { getExperiment, getSnapshot } from '@/lib/store'
@@ -113,8 +113,24 @@ export default async function ExperimentPage() {
   const owed = receivablesValue(exp)
   const selling = new Set(exp.orders.filter((o) => o.side === 'sell').map((o) => o.id))
   const holdings = exp.holdings
-    .map((h) => ({ h, value: (h.units * h.lastPrice) / 100, change: h.lastPrice / h.buyPrice - 1, now: screened.get(h.id) }))
+    .map((h) => {
+      const value = (h.units * h.lastPrice) / 100
+      return { h, value, gain: value - h.cost, now: screened.get(h.id) }
+    })
     .sort((a, b) => b.value - a.value)
+
+  // orders stored before orders carried a quantity are sized here the way the next step will size them
+  const view = structuredClone(exp)
+  sizeOrders(view, (id) => screened.get(id)?.stock.price ?? null)
+  const orders = view.orders
+  const buys = orders.filter((o) => o.side === 'buy' && o.units != null && o.planPrice != null)
+  const amountOf = (o: (typeof orders)[number]) => (o.units! * o.planPrice!) / 100
+  const buyAmount = buys.reduce((sum, o) => sum + amountOf(o), 0)
+  const buyFees = buys.reduce((sum, o) => sum + commission(amountOf(o)), 0)
+  const buyBudget = buys.reduce((sum, o) => sum + (o.budget ?? 0), 0)
+  const byPrice = [...buys].sort((a, b) => b.planPrice! - a.planPrice!)
+  const dearest = byPrice[0]
+  const cheapest = byPrice.at(-1)
 
   const markBy = new Map(exp.marks.map((m, i) => [m.date, { mark: m, prev: exp.marks[i - 1] }]))
   const journal = [...exp.journal].reverse()
@@ -189,29 +205,78 @@ export default async function ExperimentPage() {
 
       <div className="xp-cols">
         <div className="xp-stack">
-          {exp.orders.length > 0 && (
+          {orders.length > 0 && (
             <section>
               <h2 className="sec">פקודות ממתינות</h2>
+              {buys.length > 0 && (
+                <p className="xp-how">
+                  <N>{shekel(buyBudget)}</N> מתחלקים שווה בין <N>{buys.length}</N> {buys.length === 1 ? 'מניה' : 'מניות'}, כ-<N>{shekel(buyBudget / buys.length)}</N> לכל אחת.
+                  מספר המניות בכל פקודה הוא כמה מניות שלמות נכנסות בסכום הזה אחרי עמלה של <N>{shekel(RULES.feeMin)}</N>, לפי השער האחרון. מה שנשאר מוסיף מניה
+                  אחת בכל פעם לפוזיציה הקטנה ביותר.
+                  {dearest && cheapest && dearest !== cheapest && (
+                    <>
+                      {' '}לכן {dearest.name}, ב-<N>{shekel(dearest.planPrice! / 100, 2)}</N> למניה, מקבלת <N>{price(dearest.units)}</N> מניות, ו{cheapest.name}, ב-
+                      <N>{shekel(cheapest.planPrice! / 100, 2)}</N> למניה, מקבלת <N>{price(cheapest.units)}</N>.
+                    </>
+                  )}
+                </p>
+              )}
               <div className="tablewrap scroll">
                 <table className="fin hold">
                   <thead>
-                    <tr><th>מניה</th><th>פקודה</th><th>נשלחה</th><th className="w">שער אחרון</th><th>פוטנציאל</th><th className="reason">סיבה</th></tr>
+                    <tr>
+                      <th>מניה</th>
+                      <th>פקודה</th>
+                      <th>מניות</th>
+                      <th>שער אחרון</th>
+                      <th>סכום משוער</th>
+                      <th className="w">עמלה</th>
+                      <th className="w">חלק מהתיק</th>
+                      <th className="w">פוטנציאל</th>
+                      <th className="reason">סיבה</th>
+                    </tr>
                   </thead>
                   <tbody>
-                    {exp.orders.map((o) => (
-                      <tr key={o.side + o.id}>
-                        <td className="name"><Link href={`/stock/${o.id}`}>{o.name}</Link></td>
-                        <td>{o.side === 'buy' ? 'קנייה' : 'מכירה'}</td>
-                        <td className="num">{dayLabel(o.placed)}</td>
-                        <td className="num w">{price(screened.get(o.id)?.stock.price)}</td>
-                        <td>{o.potential != null ? <span className="num pot">{pct(o.potential)}</span> : ''}</td>
-                        <td className="reason">{o.reason}{o.tries > 0 && <> · ממתינה <N>{o.tries}</N> ימי מסחר</>}</td>
-                      </tr>
-                    ))}
+                    {orders.map((o) => {
+                      const amount = o.units != null && o.planPrice != null ? (o.units * o.planPrice) / 100 : null
+                      return (
+                        <tr key={o.side + o.id}>
+                          <td className="name"><Link href={`/stock/${o.id}`}>{o.name}</Link></td>
+                          <td>{o.side === 'buy' ? 'קנייה' : 'מכירה'}</td>
+                          <td className="num"><b>{price(o.units)}</b></td>
+                          <td className="num">{price(o.planPrice)}</td>
+                          <td className="num">{shekel(amount, 2)}</td>
+                          <td className="num w">{amount != null ? shekel(commission(amount), 2) : '—'}</td>
+                          <td className="num w">{amount != null ? pct(amount / total, { signed: false }) : '—'}</td>
+                          <td className="w">{o.potential != null ? <span className="num pot">{pct(o.potential)}</span> : ''}</td>
+                          <td className="reason">{o.reason}{o.tries > 0 && <> · ממתינה <N>{o.tries}</N> ימי מסחר</>}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
+                  {buys.length > 1 && (
+                    <tfoot>
+                      <tr className="total">
+                        <td>סך הקניות</td>
+                        <td /><td /><td />
+                        <td className="num">{shekel(buyAmount, 2)}</td>
+                        <td className="num w">{shekel(buyFees, 2)}</td>
+                        <td className="num w">{pct(buyAmount / total, { signed: false })}</td>
+                        <td className="w" /><td className="reason" />
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
-              <p className="note">מתבצעות בשער הנעילה של יום המסחר הבא, אם מחזור המסחר במניה מספיק.</p>
+              <p className="note">
+                הפקודות מתבצעות בשער הנעילה של יום המסחר הבא, אם מחזור המסחר במניה מספיק. הסכומים לפי השער האחרון; אם השער יעלה עד אז, ייקנו פחות מניות כך
+                שכל פקודה תישאר בתקציב שלה.
+                {buys.length > 0 && (
+                  <>
+                    {' '}אחרי הקניות והעמלות יישארו כ-<N>{shekel(Math.max(0, exp.cash - buyAmount - buyFees), 2)}</N> במזומן.
+                  </>
+                )}
+              </p>
             </section>
           )}
 
@@ -225,22 +290,30 @@ export default async function ExperimentPage() {
                     <th>מניות</th>
                     <th className="w">שער קנייה</th>
                     <th className="w">שער אחרון</th>
-                    <th>שינוי</th>
-                    <th>שווי</th>
-                    <th>פוטנציאל היום</th>
+                    <th>שילמנו</th>
+                    <th>שווי היום</th>
+                    <th>רווח / הפסד</th>
+                    <th className="w">חלק מהתיק</th>
+                    <th className="w">פוטנציאל: בקנייה, היום</th>
                     <th>מצב</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {holdings.map(({ h, value, change, now }) => (
+                  {holdings.map(({ h, value, gain, now }) => (
                     <tr key={h.id}>
-                      <td className="name"><Link href={`/stock/${h.id}`}>{h.name}</Link></td>
-                      <td className="num">{price(h.units)}</td>
+                      <td className="name"><Link href={`/stock/${h.id}`}>{h.name}</Link><small>נקנתה <N>{dayLabel(h.buyDate)}</N></small></td>
+                      <td className="num"><b>{price(h.units)}</b></td>
                       <td className="num w">{price(h.buyPrice)}</td>
                       <td className="num w">{price(h.lastPrice)}</td>
-                      <td>{signed(change, 1)}</td>
-                      <td className="num">{shekel(value)}</td>
-                      <td>{now?.result.potential != null ? <span className={`num${now.result.potential > 0 ? ' pot' : ' neg'}`}>{pct(now.result.potential)}</span> : <N>—</N>}</td>
+                      <td className="num">{shekel(h.cost, 2)}</td>
+                      <td className="num">{shekel(value, 2)}</td>
+                      <td><span className={`num${gain < 0 ? ' neg' : ''}`}>{shekel(gain, 2)}</span> <small>{signed(gain / h.cost, 1)}</small></td>
+                      <td className="num w">{pct(value / total, { signed: false })}</td>
+                      <td className="w">
+                        <N>{pct(h.buyPotential)}</N>
+                        {' ← '}
+                        {now?.result.potential != null ? <span className={`num${now.result.potential > 0 ? ' pot' : ' neg'}`}>{pct(now.result.potential)}</span> : <N>—</N>}
+                      </td>
                       <td className={`state${h.offDays > 0 || selling.has(h.id) ? ' off' : ''}`}>
                         {selling.has(h.id) ? (
                           'פקודת מכירה ממתינה'
@@ -255,7 +328,7 @@ export default async function ExperimentPage() {
                     </tr>
                   ))}
                   {holdings.length === 0 && (
-                    <tr><td colSpan={8} className="state">עוד אין מניות בתיק: הפקודות ממתינות לנעילה של יום המסחר הבא.</td></tr>
+                    <tr><td colSpan={10} className="state">עוד אין מניות בתיק: הפקודות ממתינות לנעילה של יום המסחר הבא.</td></tr>
                   )}
                 </tbody>
                 <tfoot>
@@ -264,28 +337,29 @@ export default async function ExperimentPage() {
                       <td>דיבידנד שטרם שולם</td>
                       <td /><td className="w" /><td className="w" /><td />
                       <td className="num">{shekel(owed, 2)}</td>
-                      <td /><td />
+                      <td /><td className="num w">{pct(owed / total, { signed: false })}</td><td className="w" /><td />
                     </tr>
                   )}
                   <tr>
                     <td>מזומן</td>
                     <td /><td className="w" /><td className="w" /><td />
                     <td className="num">{shekel(exp.cash, 2)}</td>
-                    <td /><td />
+                    <td /><td className="num w">{pct(exp.cash / total, { signed: false })}</td><td className="w" /><td />
                   </tr>
                   <tr className="total">
                     <td>סך הכול</td>
                     <td /><td className="w" /><td className="w" />
-                    <td>{signed(total / exp.initial - 1)}</td>
-                    <td className="num">{shekel(total)}</td>
-                    <td /><td />
+                    <td className="num">{shekel(exp.initial, 2)}</td>
+                    <td className="num">{shekel(total, 2)}</td>
+                    <td><span className={`num${total < exp.initial ? ' neg' : ''}`}>{shekel(total - exp.initial, 2)}</span> <small>{signed(total / exp.initial - 1)}</small></td>
+                    <td className="w" /><td className="w" /><td />
                   </tr>
                 </tfoot>
               </table>
             </div>
             <p className="note">
-              שערים באגורות. עד היום שילם התיק <N>{shekel(exp.totals.fees, 2)}</N> עמלות ו-<N>{shekel(exp.totals.tax, 2)}</N> מס רווחי הון, וקיבל{' '}
-              <N>{shekel(exp.totals.dividends, 2)}</N> דיבידנדים נטו.
+              שערים באגורות. &quot;שילמנו&quot; כולל את עמלת הקנייה, ולכן כל פוזיציה מתחילה בהפסד קטן. עד היום שילם התיק <N>{shekel(exp.totals.fees, 2)}</N> עמלות
+              ו-<N>{shekel(exp.totals.tax, 2)}</N> מס רווחי הון, וקיבל <N>{shekel(exp.totals.dividends, 2)}</N> דיבידנדים נטו.
             </p>
           </section>
 
@@ -294,26 +368,34 @@ export default async function ExperimentPage() {
             <div className="tablewrap scroll">
               <table className="fin hold">
                 <thead>
-                  <tr><th>קרן סל</th><th>יחידות</th><th className="w">שער קנייה</th><th className="w">שער אחרון</th><th>מזומן</th><th>עמלה</th><th>שווי</th></tr>
+                  <tr><th>קרן סל</th><th>יחידות</th><th className="w">שער קנייה</th><th>שער אחרון</th><th>שילמנו</th><th>מזומן</th><th>שווי היום</th></tr>
                 </thead>
                 <tbody>
                   {(['sp500', 'ta125'] as const).map((k) => {
                     const c = exp.controls[k]
+                    const plan = !c.buyDate && c.lastPrice != null ? maxUnits(c.cash, c.lastPrice / 100) : null
                     return (
                       <tr key={k}>
-                        <td className="name">{CONTROLS[k].name}</td>
-                        <td className="num">{c.buyDate ? price(c.units) : '—'}</td>
+                        <td className="name">{CONTROLS[k].name}{!c.buyDate && <small>פקודת קנייה ממתינה</small>}</td>
+                        <td className="num"><b>{c.buyDate ? price(c.units) : plan != null ? `כ-${price(plan)}` : '—'}</b></td>
                         <td className="num w">{price(c.buyPrice)}</td>
-                        <td className="num w">{price(c.lastPrice)}</td>
+                        <td className="num">{price(c.lastPrice)}</td>
+                        <td className="num">
+                          {c.buyDate && c.buyPrice != null
+                            ? shekel((c.units * c.buyPrice) / 100 + c.fee, 2)
+                            : plan != null && c.lastPrice != null
+                              ? `כ-${shekel((plan * c.lastPrice) / 100 + commission((plan * c.lastPrice) / 100), 2)}`
+                              : '—'}
+                        </td>
                         <td className="num">{shekel(c.cash, 2)}</td>
-                        <td className="num">{shekel(c.fee, 2)}</td>
-                        <td className="num">{shekel(last[k])}</td>
+                        <td className="num">{shekel(last[k], 2)}</td>
                       </tr>
                     )
                   })}
                 </tbody>
               </table>
             </div>
+            <p className="note">כל קבוצה קונה כמה יחידות שלמות שנכנסות ב-<N>{shekel(exp.initial)}</N> אחרי העמלה, באותו יום שבו נקנות המניות, ולא נוגעת בהן יותר.</p>
           </section>
         </div>
 

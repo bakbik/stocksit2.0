@@ -10,11 +10,14 @@
 //   orders   a decision made tonight becomes an order that fills at the closing price of
 //            the NEXT trading day; nothing trades at a price that was already known
 //   shares   whole shares only; money is spread as evenly as whole shares allow, and what
-//            is left stays in cash
+//            is left stays in cash. An order names its number of shares when it is
+//            placed (sized at the last known price); if the price is higher at the fill,
+//            fewer shares are bought so the order stays within its budget
 //   costs    0.1% commission, at least ₪5, on every order, the control groups' included
 //   depth    an order fills only when it is at most 20% of that day's turnover in the
 //            stock; otherwise it waits (a buy order is cancelled after 5 trading days),
-//            and no buy order is sent for a stock that was too thin on the day of the decision
+//            and no buy order is sent for a stock that was too thin on the day of the
+//            decision, or whose single share costs more than one position's money
 //   income   cash dividends are credited on the payment date, net of the tax withheld
 //   tax      25% of realised gains is withheld at the sale, losses offset earlier gains
 //   start    buy orders for the top 10 of the buy list, equal money in each
@@ -74,6 +77,9 @@ export interface Order {
   reason: string
   tries: number // trading days it could not fill
   potential: number | null // when placed
+  units?: number // shares ordered (a sale: the whole holding)
+  budget?: number // ₪ a buy order may spend, commission included
+  planPrice?: number // agorot: the last price when the order was sized
 }
 
 export interface ControlPosition {
@@ -242,6 +248,8 @@ const usable = (x: ScreenedStock) => !x.stock.error && x.stock.price != null && 
  * field existed (undefined) gets the benefit of the doubt.
  */
 const liquid = (s: StockData, value: number) => s.turnover === undefined || (s.turnover ?? 0) * 1000 * RULES.maxShareOfTurnover >= value
+/** One share, with its commission, fits in the money meant for one position. */
+const affordable = (s: StockData, slot: number) => costOf(1, s.price! / 100) <= slot
 const gainText = (profit: number) => `${profit >= 0 ? 'רווח' : 'הפסד'} ${nis(Math.abs(profit))}`
 
 /** The stocks to buy today, in the site's own order (by potential, else by profit change). */
@@ -296,13 +304,54 @@ function mark(e: Experiment, date: string) {
 
 const potText = (x: ScreenedStock) => (x.result.potential != null ? `פוטנציאל ${pct(x.result.potential)}` : `שינוי ברווח ${pct(x.result.profitGrowth)}`)
 
-function placeBuy(e: Experiment, x: ScreenedStock, date: string, reason: string, lines: JournalLine[]) {
-  e.orders.push({ side: 'buy', id: x.stock.id, name: x.stock.name, placed: date, reason, tries: 0, potential: x.result.potential })
-  lines.push({ tone: 'order', id: x.stock.id, name: x.stock.name, text: `פקודת קנייה לנעילה של יום המסחר הבא (${reason}). ${potText(x)}, מכפיל ${x.stock.pe}.` })
+interface Pick { x: ScreenedStock; reason: string }
+
+/**
+ * Buy orders are sized when they are placed, as a real order is: `available` ₪ split over
+ * the picks at the last known prices gives each order its share count and its budget.
+ */
+function placeBuys(e: Experiment, picks: Pick[], available: number, date: string, lines: JournalLine[]) {
+  if (picks.length === 0) return
+  const prices = picks.map(({ x }) => x.stock.price! / 100)
+  const units = allocate(available, prices)
+  const slack = Math.max(0, available - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)) / picks.length
+  picks.forEach(({ x, reason }, i) => {
+    const s = x.stock
+    const amount = units[i] * prices[i]
+    if (amount < RULES.minTrade) {
+      e.avoid[s.id] = date
+      lines.push({ tone: 'note', id: s.id, name: s.name, text: `לא נשלחה פקודת קנייה: בחלק של ${nis(available / picks.length)} אי אפשר לקנות פוזיציה של ${nis(RULES.minTrade)} לפחות (מניה אחת עולה ${nis(prices[i], 2)}).` })
+      return
+    }
+    e.orders.push({
+      side: 'buy', id: s.id, name: s.name, placed: date, reason, tries: 0, potential: x.result.potential,
+      units: units[i], budget: round2(costOf(units[i], prices[i]) + slack), planPrice: s.price!,
+    })
+    lines.push({ tone: 'order', id: s.id, name: s.name, text: `פקודת קנייה ל-${num(units[i])} מניות בנעילה של יום המסחר הבא (${reason}): כ-${nis(amount)} לפי השער האחרון, ${num(s.price!)}, ועוד עמלה ${nis(commission(amount), 2)}. ${potText(x)}, מכפיל ${s.pe}.` })
+  })
 }
 function placeSell(e: Experiment, h: Holding, date: string, reason: string, lines: JournalLine[], text: string) {
-  e.orders.push({ side: 'sell', id: h.id, name: h.name, placed: date, reason, tries: 0, potential: null })
-  lines.push({ tone: 'order', id: h.id, name: h.name, text: `פקודת מכירה לנעילה של יום המסחר הבא. ${text}` })
+  e.orders.push({ side: 'sell', id: h.id, name: h.name, placed: date, reason, tries: 0, potential: null, units: h.units, planPrice: h.lastPrice })
+  lines.push({ tone: 'order', id: h.id, name: h.name, text: `פקודת מכירה לכל ${num(h.units)} המניות בנעילה של יום המסחר הבא, כ-${nis((h.units * h.lastPrice) / 100)} לפי השער האחרון. ${text}` })
+}
+
+/**
+ * Orders placed before orders carried a quantity get one now, at the latest prices.
+ * Returns the buy orders it sized.
+ */
+export function sizeOrders(e: Experiment, priceOf: (id: number) => number | null): Order[] {
+  for (const o of e.orders) {
+    const h = o.side === 'sell' && o.units == null ? e.holdings.find((k) => k.id === o.id) : null
+    if (h) Object.assign(o, { units: h.units, planPrice: h.lastPrice })
+  }
+  const todo = e.orders.filter((o) => o.side === 'buy' && o.units == null && priceOf(o.id) != null)
+  if (todo.length === 0) return []
+  const available = e.cash - e.orders.reduce((sum, o) => sum + (o.side === 'buy' ? (o.budget ?? 0) : 0), 0)
+  const prices = todo.map((o) => priceOf(o.id)! / 100)
+  const units = allocate(available, prices)
+  const slack = Math.max(0, available - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)) / todo.length
+  todo.forEach((o, i) => Object.assign(o, { units: units[i], budget: round2(costOf(units[i], prices[i]) + slack), planPrice: priceOf(o.id)! }))
+  return todo
 }
 
 // ---------- filling yesterday's orders at today's close ----------
@@ -347,35 +396,31 @@ function fillOrders(e: Experiment, byId: Map<number, ScreenedStock>, date: strin
     lines.push({ tone: 'sell', id: h.id, name: h.name, text: `נמכרו ${num(h.units)} מניות בשער ${num(price)}: ${nis(amount, 2)}, עמלה ${nis(fee, 2)}. ${gainText(profit)} על הפוזיציה.${taxText}` })
   }
 
-  // purchases: every pending buy order has an equal claim on the cash
-  const buys = e.orders.filter((o) => o.side === 'buy')
-  const ready: { o: Order; x: ScreenedStock }[] = []
-  for (const o of buys) {
+  // purchases: the quantity that was ordered, as far as the order's budget and the cash allow at today's price
+  for (const o of e.orders.filter((o) => o.side === 'buy')) {
     const x = byId.get(o.id)
-    if (x && usable(x)) ready.push({ o, x })
-    else wait(o, 'אין נתוני מסחר מביזפורטל.')
-  }
-  const budget = buys.length ? (e.cash * ready.length) / buys.length : 0
-  const units = allocate(budget, ready.map(({ x }) => x.stock.price! / 100))
-  ready.forEach(({ o, x }, i) => {
+    if (!x || !usable(x)) { wait(o, 'אין נתוני מסחר מביזפורטל.'); continue }
     const price = x.stock.price!
-    const amount = (units[i] * price) / 100
+    const planned = o.units ?? 0
+    const units = Math.min(planned, maxUnits(Math.min(o.budget ?? 0, e.cash), price / 100))
+    const amount = (units * price) / 100
     if (amount < RULES.minTrade) {
       e.avoid[o.id] = date
-      lines.push({ tone: 'note', id: o.id, name: o.name, text: `פקודת הקנייה בוטלה: בתקציב של ${nis(budget / ready.length)} אי אפשר לקנות פוזיציה של ${nis(RULES.minTrade)} לפחות (מניה אחת עולה ${nis(price / 100, 2)}).` })
-      return
+      lines.push({ tone: 'note', id: o.id, name: o.name, text: `פקודת הקנייה בוטלה: בשער של היום (${num(price)}) התקציב של ${nis(o.budget ?? 0)} לא מספיק לפוזיציה של ${nis(RULES.minTrade)} לפחות.` })
+      continue
     }
-    if (!liquid(x.stock, amount)) return wait(o, thin(x.stock, amount))
+    if (!liquid(x.stock, amount)) { wait(o, thin(x.stock, amount)); continue }
     const fee = commission(amount)
     e.cash -= amount + fee
     e.totals.fees += fee
     e.holdings.push({
-      id: o.id, name: o.name, units: units[i], cost: amount + fee, buyPrice: price, buyDate: date, buyPotential: o.potential,
+      id: o.id, name: o.name, units, cost: amount + fee, buyPrice: price, buyDate: date, buyPotential: o.potential,
       period: x.result.latestPeriod, lastPrice: price, reviewPrice: price, offDays: 0, exDates: [],
     })
-    e.trades.push({ date, side: 'buy', id: o.id, name: o.name, units: units[i], price, amount: round2(amount), fee: round2(fee), reason: o.reason })
-    lines.push({ tone: 'buy', id: o.id, name: o.name, text: `נקנו ${num(units[i])} מניות בשער ${num(price)}: ${nis(amount, 2)}, עמלה ${nis(fee, 2)}.` })
-  })
+    e.trades.push({ date, side: 'buy', id: o.id, name: o.name, units, price, amount: round2(amount), fee: round2(fee), reason: o.reason })
+    const fewer = units < planned ? ` הוזמנו ${num(planned)}; השער עלה מ-${num(o.planPrice ?? price)} והתקציב של הפקודה (${nis(o.budget ?? 0)}) הספיק לפחות.` : ''
+    lines.push({ tone: 'buy', id: o.id, name: o.name, text: `נקנו ${num(units)} מניות בשער ${num(price)}: ${nis(amount, 2)} ועוד עמלה ${nis(fee, 2)}, סך הכול ${nis(amount + fee, 2)}.${fewer}` })
+  }
   e.orders = keep
 }
 
@@ -438,9 +483,13 @@ function open(snap: Snapshot, market: Market, date: string, list: ScreenedStock[
   }
   const lines: JournalLine[] = []
   const per = RULES.initial / RULES.positions
-  const deep = list.filter((x) => liquid(x.stock, per))
-  for (const x of deep.slice(0, RULES.positions)) placeBuy(e, x, date, 'פתיחת התיק', lines)
-  const skipped = list.slice(0, list.indexOf(deep[Math.min(RULES.positions, deep.length) - 1]) + 1).filter((x) => !deep.includes(x))
+  const deep = list.filter((x) => liquid(x.stock, per) && affordable(x.stock, per))
+  placeBuys(e, deep.slice(0, RULES.positions).map((x) => ({ x, reason: 'פתיחת התיק' })), e.cash, date, lines)
+  const passed = list.slice(0, list.indexOf(deep[Math.min(RULES.positions, deep.length) - 1]) + 1).filter((x) => !deep.includes(x))
+  const dear = passed.filter((x) => !affordable(x.stock, per))
+  const skipped = passed.filter((x) => !dear.includes(x))
+  if (dear.length)
+    lines.push({ tone: 'note', text: `דילגנו על ${dear.map((x) => x.stock.name).join(', ')}: מניה אחת עולה יותר מהסכום לפוזיציה, ${nis(per)}.` })
   if (skipped.length)
     lines.push({ tone: 'note', text: `דילגנו על ${skipped.map((x) => x.stock.name).join(', ')}: מחזור המסחר היום קטן מדי לפקודה של ${nis(per)} (הפקודה לא יותר מ-${ltr(`${Math.round(RULES.maxShareOfTurnover * 100)}%`)} מהמחזור).` })
   lines.push({ tone: 'note', text: `קבוצות הביקורת: ${nis(RULES.initial)} לקרן ${CONTROLS.sp500.name} ו-${nis(RULES.initial)} לקרן ${CONTROLS.ta125.name}, באותו יום ובאותם תנאים: שער הנעילה, יחידות שלמות, עמלה של ${ltr('0.1%')} ולפחות ${nis(RULES.feeMin)}.` })
@@ -465,6 +514,11 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
     const x = byId.get(id)
     return x && usable(x) ? x.stock.price! : null
   }
+
+  // orders from before orders carried a quantity: size them, and say so in the journal
+  const sized = sizeOrders(e, priceOf)
+  if (sized.length && e.journal.length)
+    e.journal.at(-1)!.lines.push({ tone: 'note', text: `כמויות לפקודות הקנייה, לפי השער האחרון: ${sized.map((o) => `${o.name} ${num(o.units!)} מניות (כ-${nis((o.units! * o.planPrice!) / 100)})`).join(', ')}.` })
 
   // A weekday on which nothing moved at all is an exchange holiday: nothing fills, nothing is decided.
   const funds = (Object.keys(CONTROLS) as ControlKey[]).map((k) => ({ c: e.controls[k], now: market[k] }))
@@ -531,7 +585,7 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
     const avoided = (id: number) => e.avoid[id] != null && (Date.parse(date) - Date.parse(e.avoid[id])) / 86_400_000 < RULES.avoidDays
     const free = (x: ScreenedStock) => !held.has(x.stock.id) && !ordered().has(x.stock.id) && !soldToday.has(x.stock.id) && !avoided(x.stock.id)
     const slotValue = portfolioValue(e) / RULES.positions // roughly what one position is worth
-    const deep = (x: ScreenedStock) => liquid(x.stock, slotValue)
+    const deep = (x: ScreenedStock) => liquid(x.stock, slotValue) && affordable(x.stock, slotValue)
 
     // swap: potential that has played out makes room for potential that has not
     const pot = (id: number) => byId.get(id)?.result.potential ?? null
@@ -543,12 +597,13 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
     const fresh = outside.find((x) => deep(x) && !seasoned.includes(x))
     if (weakest && fresh && (!best || fresh.result.potential! > best.result.potential!) && fresh.result.potential! - pot(weakest.id)! >= RULES.swapGap)
       lines.push({ tone: 'note', id: fresh.stock.id, name: fresh.stock.name, text: `חדשה ברשימת הקנייה, פוטנציאל ${pct(fresh.result.potential)} (בדיקה ${e.streak[fresh.stock.id]} מתוך ${RULES.onListDays} לפני שאפשר לקנות).` })
+    const picks: Pick[] = []
     if (weakest && best) {
       const gap = best.result.potential! - pot(weakest.id)!
       if (gap >= RULES.swapGap && e.orders.length === 0) {
         const was = weakest.buyPotential != null ? `נקנתה בפוטנציאל ${pct(weakest.buyPotential)}, נשאר ${pct(pot(weakest.id))}` : `נשאר פוטנציאל ${pct(pot(weakest.id))}`
         placeSell(e, weakest, date, `החלפה: ל-${best.stock.name} פוטנציאל גבוה ב-${Math.round(gap * 100)} נק׳`, lines, `החלפה לטובת ${best.stock.name}: ${was}, ול-${best.stock.name} ${pct(best.result.potential)}.`)
-        placeBuy(e, best, date, `במקום ${weakest.name}`, lines)
+        picks.push({ x: best, reason: `במקום ${weakest.name}` })
       } else if (gap >= RULES.swapGap) {
         lines.push({ tone: 'note', text: `יש מקום להחלפה (${best.stock.name}, ${pct(best.result.potential)}, מול ${weakest.name}, ${pct(pot(weakest.id))}), אבל קודם ממתינים לביצוע הפקודות הפתוחות.` })
       } else if (gap > 0) {
@@ -560,17 +615,23 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
 
     // refill: open places get the next stocks on the list, paid from cash and from sales on their way
     const staying = e.holdings.filter((h) => !selling().has(h.id)).length
-    const buying = e.orders.filter((o) => o.side === 'buy').length
-    const incoming = e.holdings.filter((h) => selling().has(h.id)).reduce((sum, h) => sum + (h.units * h.lastPrice) / 100, 0)
+    const buying = e.orders.filter((o) => o.side === 'buy').length + picks.length
+    const incoming = e.holdings
+      .filter((h) => selling().has(h.id))
+      .reduce((sum, h) => sum + (h.units * h.lastPrice) / 100 - commission((h.units * h.lastPrice) / 100), 0)
+    const reserved = e.orders.reduce((sum, o) => sum + (o.side === 'buy' ? (o.budget ?? 0) : 0), 0)
+    const available = e.cash + incoming - reserved
     let slots = RULES.positions - staying - buying
-    if (slots > 0 && (e.cash + incoming) / (slots + buying) >= RULES.minTrade) {
+    if (slots > 0 && available / (slots + picks.length) >= RULES.minTrade) {
       for (const x of seasoned.filter(free).filter(deep)) {
         if (slots <= 0) break
-        placeBuy(e, x, date, 'מקום פנוי בתיק', lines)
+        if (picks.some((k) => k.x === x)) continue
+        picks.push({ x, reason: 'מקום פנוי בתיק' })
         slots--
       }
       if (slots > 0) lines.push({ tone: 'note', text: `${slots === 1 ? 'מקום אחד פנוי' : `${slots} מקומות פנויים`} בתיק, ואין ברשימת הקנייה מניה שאינה בתיק, ותיקה מספיק ונסחרת מספיק. המזומן ממתין.` })
     }
+    placeBuys(e, picks, available, date, lines)
 
     const done = e.trades.slice(before)
     const names = (side: 'buy' | 'sell') => done.filter((t) => t.side === side).map((t) => t.name)

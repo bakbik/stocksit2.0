@@ -393,3 +393,7 @@ table.fin { width: 100%; border-collapse: collapse; background: var(--paper); bo
 .j-lines li.order .j-tone { color: var(--ink); }
 .j-lines li.income .j-tone { color: var(--shutter); }
 .j-lines li { grid-template-columns: 54px minmax(0, 1fr); }
+.xp-how { max-width: 78ch; margin: -4px 0 12px; font-size: 14px; color: var(--shadow); }
+.hold td b { font-weight: 700; }
+.hold .name small { display: block; font-weight: 400; color: var(--shadow); font-size: 12px; }
+.hold td small { font-size: 12.5px; }
