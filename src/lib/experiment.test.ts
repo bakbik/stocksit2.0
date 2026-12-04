@@ -379,6 +379,24 @@ test('step does not mutate the state it was given', () => {
 
 // ---------- the second portfolio: money by potential ----------
 
+test('allocate with caps: no position above its cap, and what it cannot take goes to the others', () => {
+  // ₪10,000 over two stocks at ₪19.42 and ₪10; the first may take at most ₪1,000
+  const units = allocate(10_000, [19.42, 10], undefined, [1000, Infinity])
+  assert.equal(units[0], 51) // 52 shares would be ₪1,009.84
+  assert.ok(units[0] * 19.42 <= 1000)
+  const spent = units.reduce((sum, u, i) => sum + u * [19.42, 10][i] + commission(u * [19.42, 10][i]), 0)
+  assert.ok(10_000 - spent < 10 + 0.01, `left ${10_000 - spent}`) // the rest went to the second stock
+})
+
+test("an order is never sized above the day's turnover limit, so it is not refused for it the next day", () => {
+  // s1 trades ₪5,000 a day: ₪1,000 is the most one order may be, and the leftover must not push it over
+  const thin = () => change(base().map((s) => ({ ...s, price: 1942 })), 1, mk(1, 0.6, 1942, { turnover: 5 }))
+  const e = step(null, snap(at(0), thin()), market(0)).exp
+  const o = e.orders.find((k) => k.id === 1)!
+  assert.ok(o.units! * 19.42 <= 1000, `${o.units} shares`)
+  assert.equal(run(e, 1, 1, thin).holdings.some((h) => h.id === 1), true)
+})
+
 test('potential weights: in proportion, summing to one, capped at 20% with the excess shared out', () => {
   const w = potentialWeights([0.6, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.15, 0.15])
   near(w.reduce((a, b) => a + b, 0), 1, 1e-9)
@@ -498,12 +516,12 @@ test('opening orders can fill at the opening day\'s close, once, in both portfol
   assert.equal(e.lastReviewDate, DAYS[0])
   const entry = last(e)
   assert.equal(entry.date, DAYS[0])
-  assert.ok(entry.lines[0].text.includes('חריגה חד-פעמית'))
+  assert.ok(entry.lines[0].text.includes('חריגה מהכללים'))
   assert.match(entry.headline, /נקנו 10 מניות/)
   assert.deepEqual(e.marks.map((m) => m.date), [DAYS[0]]) // the opening day's mark, now invested
   near(e.marks[0].portfolio, 9950)
 
-  // only once
+  // nothing left to fill: a second call does nothing
   assert.equal(fillOpeningSameDay(e, snap(later, base()), market(0)).filled, false)
   // and the next trading day carries on as usual
   const monday = step(e, snap(at(1), base()), market(1))
@@ -511,16 +529,38 @@ test('opening orders can fill at the opening day\'s close, once, in both portfol
   assert.equal(monday.exp.trades.length, 10)
 })
 
-test('the same-day fill keeps the turnover limit: a thin order waits for the next trading day', () => {
+test('the same-day fill keeps the turnover limit: a too-big order is cut to what the day allows', () => {
   const thin = change(base(), 1, mk(1, 0.6, 1000, { turnover: 7 })) // ₪7,000 a day: ₪1,400 is the most one order may be
-  const e0 = step(null, snap(at(0), base()), market(0)).exp
+  const e0 = step(null, snap(at(0), base()), market(0)).exp // sized on a day with plenty of turnover
   const { exp: e } = fillOpeningSameDay(e0, snap('2026-12-04T21:00:00.000Z', thin), market(0))
-  assert.equal(e.holdings.some((h) => h.id === 1), true) // ₪1,000 in the equal portfolio fits
-  assert.equal(e.weighted!.holdings.some((h) => h.id === 1), false) // ₪2,000 in the weighted one does not
-  assert.deepEqual(e.weighted!.orders.map((o) => [o.id, o.tries]), [[1, 1]])
-  assert.ok(last(e).weightedHeadline!.includes('פקודה אחת ממתינה'))
-  const monday = run(e, 1, 1)
-  assert.equal(monday.weighted!.holdings.find((h) => h.id === 1)!.buyDate, DAYS[1])
+  assert.equal(e.holdings.find((h) => h.id === 1)!.units, e0.orders.find((o) => o.id === 1)!.units) // ₪1,000 fits as it is
+  const w = e.weighted!.holdings.find((h) => h.id === 1)!
+  assert.equal(w.units, 140) // ₪2,000 was ordered; ₪1,400 at ₪10 is what the day allows
+  assert.equal(w.buyDate, DAYS[0])
+  assert.equal(e.weighted!.orders.length, 0)
+  assert.ok(last(e).weighted!.some((l) => l.id === 1 && l.text.includes('הוקטנה')))
+})
+
+test('a second same-day fill finishes an opening order the first one left waiting, in the same journal entry', () => {
+  const later = '2026-12-04T21:00:00.000Z'
+  const gap = change(base(), 3, { ...mk(3, 0.5), price: null, error: 'HTTP 500' }) // no data for s3 at the first fill
+  const { exp: e } = fillOpeningSameDay(start(), snap(later, gap), market(0))
+  assert.deepEqual(e.orders.map((o) => o.id), [3])
+  assert.ok(last(e).headline.includes('פקודה אחת ממתינה'))
+
+  const again = fillOpeningSameDay(e, snap('2026-12-04T21:30:00.000Z', base()), market(0))
+  assert.equal(again.filled, true)
+  assert.equal(again.exp.orders.length, 0)
+  assert.equal(again.exp.holdings.find((h) => h.id === 3)!.buyDate, DAYS[0])
+  near(again.exp.controls.sp500.fee, e.controls.sp500.fee) // the controls are not bought twice
+  assert.equal(again.exp.controls.sp500.units, e.controls.sp500.units)
+  const entries = again.exp.journal.filter((j) => j.date === DAYS[0] && j.kind === 'review')
+  assert.equal(entries.length, 1)
+  assert.match(entries[0].headline, /נקנו 10 מניות/)
+  assert.equal(entries[0].lines.filter((l) => l.text.includes('חריגה מהכללים')).length, 1)
+  assert.equal(fillOpeningSameDay(again.exp, snap('2026-12-04T21:45:00.000Z', base()), market(0)).filled, false)
+  // and Monday carries on as usual
+  assert.equal(step(again.exp, snap(at(1), base()), market(1)).action, 'reviewed')
 })
 
 test('the same-day fill refuses another day, a snapshot before the close, or a portfolio that has traded', () => {

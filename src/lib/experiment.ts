@@ -228,20 +228,22 @@ export function maxUnits(budget: number, price: number): number {
 /**
  * Split `budget` ₪ over stocks at these ₪ prices: each gets its share (equal unless
  * `weights` says otherwise) in whole shares, then the leftover goes one share at a time to
- * whichever position is furthest below its share.
+ * whichever position is furthest below its share. No position goes above its `caps` amount
+ * (₪, before commission); what a capped position cannot take goes to the others.
  */
-export function allocate(budget: number, prices: number[], weights?: number[]): number[] {
+export function allocate(budget: number, prices: number[], weights?: number[], caps?: number[]): number[] {
   const n = prices.length
   if (n === 0) return []
   const target = prices.map((_, i) => budget * (weights ? weights[i] : 1 / n))
-  const units = prices.map((p, i) => maxUnits(target[i], p))
+  const most = (i: number) => (caps ? Math.floor(caps[i] / prices[i] + 1e-9) : Infinity) // shares the cap allows
+  const units = prices.map((p, i) => Math.min(maxUnits(target[i], p), most(i)))
   let left = budget - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)
   const short = (i: number) => target[i] - units[i] * prices[i]
   for (;;) {
     let pick = -1
     for (let i = 0; i < n; i++) {
       const extra = costOf(units[i] + 1, prices[i]) - costOf(units[i], prices[i])
-      if (extra > left + 1e-9) continue
+      if (extra > left + 1e-9 || units[i] + 1 > most(i)) continue
       if (pick < 0 || short(i) > short(pick)) pick = i
     }
     if (pick < 0) return units
@@ -357,7 +359,9 @@ function placeBuys(e: Book, picks: Pick[], available: number, date: string, line
   if (picks.length === 0) return
   const prices = picks.map(({ x }) => x.stock.price! / 100)
   const weights = weighting === 'potential' ? potentialWeights(picks.map(({ x }) => x.result.potential)) : picks.map(() => 1 / picks.length)
-  const units = allocate(available, prices, weights)
+  // an order is never bigger than the day's turnover can carry (see `liquid`)
+  const caps = picks.map(({ x }) => (x.stock.turnover === undefined ? Infinity : (x.stock.turnover ?? 0) * 1000 * RULES.maxShareOfTurnover))
+  const units = allocate(available, prices, weights, caps)
   const slack = Math.max(0, available - units.reduce((sum, u, i) => sum + costOf(u, prices[i]), 0)) / picks.length
   picks.forEach(({ x, reason }, i) => {
     const s = x.stock
@@ -765,11 +769,12 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
 }
 
 /**
- * A one-time exception, at the owner's request: the opening orders fill at the closing price
- * of the day the experiment opened, instead of waiting for the next trading day. Only while
- * nothing has traded yet, on a snapshot taken after that day's close. Everything else (whole
- * shares, each order's budget, commissions, the turnover limit) applies as usual; an order
- * the day's turnover cannot carry waits for the next trading day.
+ * An exception at the owner's request: the opening orders fill at the closing price of the day
+ * the experiment opened, instead of waiting for the next trading day. Acts only on the opening
+ * day, on a snapshot taken after its close, while the only trades are that day's own; so it can
+ * also finish an opening order the first fill left waiting. Everything else applies as usual
+ * (whole shares, each order's budget, commissions, the turnover limit), except that a waiting
+ * order is first cut down to what the day's turnover allows, as it would be if placed today.
  */
 export function fillOpeningSameDay(prev: Experiment, snap: Snapshot, market: Market): { exp: Experiment; filled: boolean; reason?: string } {
   const date = israelDate(snap.takenAt)
@@ -777,22 +782,42 @@ export function fillOpeningSameDay(prev: Experiment, snap: Snapshot, market: Mar
   if (prev.version !== 2) return { exp: prev, filled: false, reason: 'old experiment version' }
   if (date !== prev.startDate) return { exp: prev, filled: false, reason: `snapshot is from ${date}, the experiment opened on ${prev.startDate}` }
   if (!afterClose(snap.takenAt)) return { exp: prev, filled: false, reason: 'snapshot was taken before the close' }
-  if (books.some((b) => b.trades.length > 0 || b.holdings.length > 0)) return { exp: prev, filled: false, reason: 'something has already traded' }
-  if (books.every((b) => b.orders.length === 0)) return { exp: prev, filled: false, reason: 'no orders to fill' }
+  if (prev.lastReviewDate !== prev.startDate || books.some((b) => b.trades.some((t) => t.date !== prev.startDate)))
+    return { exp: prev, filled: false, reason: 'the experiment has traded after its opening day' }
+  if (books.every((b) => b.orders.every((o) => o.placed !== date))) return { exp: prev, filled: false, reason: 'no opening orders to fill' }
 
   const e: Experiment = structuredClone(prev)
+  const mine: Book[] = [e, ...(e.weighted ? [e.weighted] : [])]
   const byId = new Map(screenAll(snap.stocks).map((x) => [x.stock.id, x]))
   for (const k of Object.keys(CONTROLS) as ControlKey[]) {
     const now = market[k]
-    if (now) e.controls[k].lastPrice = e.controls[k].reviewPrice = now
+    if (now && !e.controls[k].buyDate) e.controls[k].lastPrice = e.controls[k].reviewPrice = now
   }
-  const why = 'חריגה חד-פעמית מהכללים, לבקשת בעל האתר: פקודות הפתיחה בוצעו בשער הנעילה של יום הפתיחה ולא של יום המסחר הבא. כל השאר כרגיל: מניות שלמות, תקציב הפקודה, עמלות ומגבלת המחזור.'
-  const lines: JournalLine[] = [{ tone: 'note', text: why }]
-  fillOrders(e, byId, date, lines, true)
+  const first = !mine.some((b) => b.trades.length > 0)
+  const why = 'חריגה מהכללים, לבקשת בעל האתר: פקודות הפתיחה בוצעו בשער הנעילה של יום הפתיחה ולא של יום המסחר הבא. כל השאר כרגיל: מניות שלמות, תקציב הפקודה, עמלות ומגבלת המחזור.'
+
+  const fill = (b: Book, lines: JournalLine[]) => {
+    for (const o of b.orders) {
+      if (o.side !== 'buy' || o.placed !== date || o.units == null) continue
+      const x = byId.get(o.id)
+      if (!x || !usable(x) || x.stock.turnover == null) continue
+      const most = Math.floor((x.stock.turnover * 1000 * RULES.maxShareOfTurnover) / (x.stock.price! / 100) + 1e-9)
+      if (o.units > most) {
+        lines.push({ tone: 'note', id: o.id, name: o.name, text: `הפקודה הוקטנה מ-${num(o.units)} ל-${num(most)} מניות, כדי שלא תהיה יותר מ-${ltr(`${Math.round(RULES.maxShareOfTurnover * 100)}%`)} ממחזור המסחר של היום (${nis(x.stock.turnover * 1000)}).` })
+        o.units = most
+      }
+    }
+    b.orders = b.orders.map((o) => (o.placed === date ? o : { ...o, placed: '9999-12-31' })) // only the opening orders take part
+    fillOrders(b, byId, date, lines, true)
+    b.orders = b.orders.map((o) => (o.placed === '9999-12-31' ? { ...o, placed: prev.orders.concat(prev.weighted?.orders ?? []).find((k) => k.id === o.id && k.side === o.side)?.placed ?? date } : o))
+  }
+
+  const lines: JournalLine[] = first ? [{ tone: 'note', text: why }] : []
+  fill(e, lines)
   fillControls(e, date, lines)
   const wlines: JournalLine[] = []
-  if (e.weighted) fillOrders(e.weighted, byId, date, wlines, true)
-  for (const b of [e, ...(e.weighted ? [e.weighted] : [])]) {
+  if (e.weighted) fill(e.weighted, wlines)
+  for (const b of mine) {
     for (const h of b.holdings) h.reviewPrice = h.lastPrice
     b.cash = round2(b.cash)
     b.totals = { fees: round2(b.totals.fees), dividends: round2(b.totals.dividends), tax: round2(b.totals.tax) }
@@ -801,10 +826,21 @@ export function fillOpeningSameDay(prev: Experiment, snap: Snapshot, market: Mar
     const waiting = b.orders.length
     return `נקנו ${b.holdings.length} מניות בשער הנעילה של היום${waiting ? ` · ${waiting === 1 ? 'פקודה אחת ממתינה' : `${waiting} פקודות ממתינות`} ליום המסחר הבא` : ''}`
   }
-  e.journal.push({
-    date, takenAt: snap.takenAt, kind: 'review', headline: head(e), lines,
-    ...(e.weighted ? { weightedHeadline: head(e.weighted), weighted: wlines } : {}),
-  })
+  // the opening day has one entry of fills: the first fill creates it, a later one adds to it
+  const entry = e.journal.find((j) => j.date === date && j.kind === 'review')
+  if (entry) {
+    entry.headline = head(e)
+    entry.lines.push(...lines)
+    if (e.weighted) {
+      entry.weightedHeadline = head(e.weighted)
+      entry.weighted = [...(entry.weighted ?? []), ...wlines]
+    }
+  } else {
+    e.journal.push({
+      date, takenAt: snap.takenAt, kind: 'review', headline: head(e), lines,
+      ...(e.weighted ? { weightedHeadline: head(e.weighted), weighted: wlines } : {}),
+    })
+  }
   mark(e, date)
   return { exp: e, filled: true }
 }
