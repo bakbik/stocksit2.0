@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import { Nav } from '@/components/Nav'
+import { RefreshButton } from '@/components/RefreshButton'
 import { listSnapshots } from '@/lib/store'
 import { stamp } from '@/lib/format'
 import './globals.css'
@@ -61,14 +62,17 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   'עוד אין נתונים'
                 )}
               </div>
-              {latest && (
-                <a className="rail-btn" href="/api/export" download>
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-                    <path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M2.5 13.5h11" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                  הורדה לאקסל
-                </a>
-              )}
+              <div className="rail-actions">
+                <RefreshButton latest={latest ?? null} />
+                {latest && (
+                  <a className="rail-btn" href="/api/export" download>
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                      <path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M2.5 13.5h11" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    הורדה לאקסל
+                  </a>
+                )}
+              </div>
             </div>
           </aside>
           <main className="main">{children}</main>

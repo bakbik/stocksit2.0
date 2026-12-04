@@ -65,6 +65,16 @@ a { color: var(--sky); text-underline-offset: 3px; }
   color: var(--shutter-ink); text-decoration: none; font-weight: 600;
 }
 .rail-btn:hover { background: rgb(255 255 255 / 0.1); }
+button.rail-btn { background: none; font: inherit; font-weight: 600; cursor: pointer; }
+.rail-btn:disabled { opacity: 0.55; cursor: default; background: none; }
+.rail-btn:focus-visible { outline: 2px solid var(--shutter-ink); outline-offset: 2px; }
+.rail-actions { display: grid; gap: 8px; }
+.refresh { display: grid; gap: 6px; }
+.refresh-note { font-size: 12px; line-height: 1.35; }
+.refresh-note:empty { display: none; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .main { padding: 30px 36px 48px; min-width: 0; }
 
 @media (max-width: 860px) {
@@ -73,6 +83,9 @@ a { color: var(--sky); text-underline-offset: 3px; }
   .brand span { display: none; }
   .nav { display: flex; gap: 4px; }
   .rail-foot { margin: 0; flex-basis: 100%; grid-auto-flow: column; justify-content: space-between; align-items: center; }
+  .rail-foot { grid-auto-flow: row; gap: 10px; }
+  .rail-actions { grid-template-columns: 1fr 1fr; align-items: start; }
+  .rail-btn { white-space: nowrap; }
   .main { padding: 20px 16px 40px; }
 }
 
