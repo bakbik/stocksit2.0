@@ -4,6 +4,7 @@
 // so it cannot be used to hammer Bizportal or burn function time.
 import { NextResponse } from 'next/server'
 import { scrapeYeter } from '@/lib/bizportal'
+import { runExperiment } from '@/lib/experimentRun'
 import { listSnapshots, saveSnapshot } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
@@ -29,8 +30,9 @@ export async function GET(request: Request) {
     const stocks = await scrapeYeter({ concurrency: 10 })
     const takenAt = new Date().toISOString()
     await saveSnapshot({ takenAt, stocks })
+    const experiment = await runExperiment({ takenAt, stocks }) // the paper portfolio's daily step
     const failed = stocks.filter((s) => s.error).map((s) => `${s.id} ${s.name}: ${s.error}`)
-    return NextResponse.json({ ok: true, takenAt, stocks: stocks.length, failed, seconds: (Date.now() - t0) / 1000 })
+    return NextResponse.json({ ok: true, takenAt, stocks: stocks.length, failed, experiment, seconds: (Date.now() - t0) / 1000 })
   } catch (e) {
     console.error('refresh failed', e)
     return NextResponse.json({ ok: false, error: String(e) }, { status: 500 })

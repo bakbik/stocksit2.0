@@ -4,6 +4,7 @@ import { usePathname } from 'next/navigation'
 
 const LINKS = [
   { href: '/', label: 'סינון' },
+  { href: '/experiment', label: 'ניסוי' },
   { href: '/method', label: 'השיטה' },
 ]
 

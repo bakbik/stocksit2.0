@@ -33,7 +33,7 @@ async function fetchPage(url: string, cookie?: string, tries = 3): Promise<{ tex
   throw lastErr
 }
 
-const fetchText = async (url: string, cookie?: string) => (await fetchPage(url, cookie)).text
+export const fetchText = async (url: string, cookie?: string) => (await fetchPage(url, cookie)).text
 
 /** "1,234.5" -> 1234.5 ; "--", "", "הפסד" -> null */
 export function toNumber(text: string | undefined | null): number | null {

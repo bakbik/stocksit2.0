@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "tsx --test src/lib/*.test.ts",
-    "refresh": "node --use-system-ca --env-file-if-exists=.env --import tsx scripts/refresh.ts"
+    "refresh": "node --use-system-ca --env-file-if-exists=.env --import tsx scripts/refresh.ts",
+    "experiment": "node --use-system-ca --env-file-if-exists=.env --import tsx scripts/experiment.ts"
   },
   "dependencies": {
     "cheerio": "^1.2.0",

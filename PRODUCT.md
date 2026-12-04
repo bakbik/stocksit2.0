@@ -30,7 +30,7 @@ Not a general market dashboard: it applies one specific, written-down method (P/
 - Hebrew interface, right-to-left. Stock names are Hebrew.
 - Public site at stocks.ben-moshe.org, no login, no personal data.
 - Hosted on Vercel (Next.js 16 App Router, Tailwind v4), Postgres for snapshots, daily Vercel Cron.
-- Scope is the Yeter screener only: no S&P 500, news, portfolio or watchlist.
+- Scope is the Yeter screener and one experiment that tests it: a paper portfolio run by the buy list, compared with the S&P 500 and TA-125 (`/experiment`). No news, real portfolio or watchlist.
 - Undecided: whether to add an Excel/CSV export and a "changes since last snapshot" view later.
 
 ## Evidence on Hand

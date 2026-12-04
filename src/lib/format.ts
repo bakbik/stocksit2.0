@@ -65,3 +65,16 @@ export function stamp(iso: string): string {
   const time = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
   return `${date}, ${time}`
 }
+
+/** whole ₪: "₪10,134" ; negative "−₪12" */
+export function shekel(v: number | null | undefined, digits = 0): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  const body = nf(digits).format(Math.abs(v))
+  return `${v < 0 && Number(body.replace(/,/g, '')) !== 0 ? '−' : ''}₪${body}`
+}
+
+/** "2026-12-04" → "4.12" (or "4.12.2026") */
+export function dayLabel(date: string, withYear = false): string {
+  const [y, m, d] = date.split('-').map(Number)
+  return withYear ? `${d}.${m}.${y}` : `${d}.${m}`
+}

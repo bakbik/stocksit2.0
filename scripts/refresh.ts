@@ -1,6 +1,7 @@
 // Manual refresh: scrape the Yeter index and store a snapshot.
 // Usage: npm run refresh [-- --limit 20]
 import { scrapeYeter } from '../src/lib/bizportal'
+import { runExperiment } from '../src/lib/experimentRun'
 import { saveSnapshot } from '../src/lib/store'
 
 async function main() {
@@ -13,6 +14,7 @@ async function main() {
   const failed = stocks.filter((s) => s.error)
   console.log(`saved ${takenAt}: ${stocks.length} stocks, ${failed.length} failed, ${((Date.now() - t0) / 1000).toFixed(0)}s`)
   for (const s of failed) console.log(`  failed ${s.id} ${s.name}: ${s.error}`)
+  console.log('experiment:', await runExperiment({ takenAt, stocks }))
   process.exit(0)
 }
 

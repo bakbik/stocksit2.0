@@ -5,6 +5,7 @@
 import { promises as fs } from 'fs'
 import path from 'path'
 import postgres from 'postgres'
+import type { Experiment } from './experiment'
 import type { Snapshot } from './types'
 
 const isPg = (u?: string) => !!u && /^postgres(ql)?:\/\//.test(u)
@@ -12,6 +13,7 @@ const isPg = (u?: string) => !!u && /^postgres(ql)?:\/\//.test(u)
 const url = [process.env.DATABASE_URL, process.env.POSTGRES_URL].find(isPg) ?? ''
 const usePg = url !== ''
 const DIR = path.join(process.cwd(), '.data', 'snapshots')
+const EXPERIMENT_FILE = path.join(process.cwd(), '.data', 'experiment.json')
 
 let sql: postgres.Sql | null = null
 let ready: Promise<unknown> | null = null
@@ -81,4 +83,44 @@ export async function getSnapshot(takenAt?: string): Promise<Snapshot | null> {
   } catch {
     return null
   }
+}
+
+// The experiment (src/lib/experiment.ts) is one small JSON document, rewritten on every step.
+let experimentReady: Promise<unknown> | null = null
+function experimentDb() {
+  const { sql } = db()
+  experimentReady ??= sql`
+    CREATE TABLE IF NOT EXISTS yeter_experiment (
+      id TEXT PRIMARY KEY,
+      data JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`
+  return { sql, ready: experimentReady }
+}
+
+export async function getExperiment(): Promise<Experiment | null> {
+  if (usePg) {
+    const { sql, ready } = experimentDb()
+    await ready
+    const rows = await sql<{ data: Experiment }[]>`SELECT data FROM yeter_experiment WHERE id = 'main'`
+    return rows[0]?.data ?? null
+  }
+  try {
+    return JSON.parse(await fs.readFile(EXPERIMENT_FILE, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+export async function saveExperiment(exp: Experiment): Promise<void> {
+  if (usePg) {
+    const { sql, ready } = experimentDb()
+    await ready
+    await sql`
+      INSERT INTO yeter_experiment (id, data) VALUES ('main', ${sql.json(exp as never)})
+      ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`
+    return
+  }
+  await fs.mkdir(path.dirname(EXPERIMENT_FILE), { recursive: true })
+  await fs.writeFile(EXPERIMENT_FILE, JSON.stringify(exp, null, 1))
 }
