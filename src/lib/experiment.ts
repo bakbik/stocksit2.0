@@ -400,10 +400,11 @@ export function sizeOrders(e: Book, priceOf: (id: number) => number | null): Ord
 
 // ---------- filling yesterday's orders at today's close ----------
 
-function fillOrders(e: Book, byId: Map<number, ScreenedStock>, date: string, lines: JournalLine[]) {
+function fillOrders(e: Book, byId: Map<number, ScreenedStock>, date: string, lines: JournalLine[], sameDay = false) {
   // an order never fills on the day it was placed: that day's close was already known
-  const keep: Order[] = e.orders.filter((o) => o.placed >= date)
-  const due = e.orders.filter((o) => o.placed < date)
+  // (the one exception is fillOpeningSameDay, below)
+  const due = e.orders.filter((o) => sameDay || o.placed < date)
+  const keep: Order[] = e.orders.filter((o) => !due.includes(o))
   const wait = (o: Order, why: string) => {
     o.tries++
     if (o.side === 'buy' && o.tries >= RULES.buyOrderDays) {
@@ -761,4 +762,49 @@ export function step(prev: Experiment | null, snap: Snapshot, market: Market): {
   }
   mark(e, date)
   return { exp: e, action: review ? 'reviewed' : 'marked' }
+}
+
+/**
+ * A one-time exception, at the owner's request: the opening orders fill at the closing price
+ * of the day the experiment opened, instead of waiting for the next trading day. Only while
+ * nothing has traded yet, on a snapshot taken after that day's close. Everything else (whole
+ * shares, each order's budget, commissions, the turnover limit) applies as usual; an order
+ * the day's turnover cannot carry waits for the next trading day.
+ */
+export function fillOpeningSameDay(prev: Experiment, snap: Snapshot, market: Market): { exp: Experiment; filled: boolean; reason?: string } {
+  const date = israelDate(snap.takenAt)
+  const books: Book[] = [prev, ...(prev.weighted ? [prev.weighted] : [])]
+  if (prev.version !== 2) return { exp: prev, filled: false, reason: 'old experiment version' }
+  if (date !== prev.startDate) return { exp: prev, filled: false, reason: `snapshot is from ${date}, the experiment opened on ${prev.startDate}` }
+  if (!afterClose(snap.takenAt)) return { exp: prev, filled: false, reason: 'snapshot was taken before the close' }
+  if (books.some((b) => b.trades.length > 0 || b.holdings.length > 0)) return { exp: prev, filled: false, reason: 'something has already traded' }
+  if (books.every((b) => b.orders.length === 0)) return { exp: prev, filled: false, reason: 'no orders to fill' }
+
+  const e: Experiment = structuredClone(prev)
+  const byId = new Map(screenAll(snap.stocks).map((x) => [x.stock.id, x]))
+  for (const k of Object.keys(CONTROLS) as ControlKey[]) {
+    const now = market[k]
+    if (now) e.controls[k].lastPrice = e.controls[k].reviewPrice = now
+  }
+  const why = 'חריגה חד-פעמית מהכללים, לבקשת בעל האתר: פקודות הפתיחה בוצעו בשער הנעילה של יום הפתיחה ולא של יום המסחר הבא. כל השאר כרגיל: מניות שלמות, תקציב הפקודה, עמלות ומגבלת המחזור.'
+  const lines: JournalLine[] = [{ tone: 'note', text: why }]
+  fillOrders(e, byId, date, lines, true)
+  fillControls(e, date, lines)
+  const wlines: JournalLine[] = []
+  if (e.weighted) fillOrders(e.weighted, byId, date, wlines, true)
+  for (const b of [e, ...(e.weighted ? [e.weighted] : [])]) {
+    for (const h of b.holdings) h.reviewPrice = h.lastPrice
+    b.cash = round2(b.cash)
+    b.totals = { fees: round2(b.totals.fees), dividends: round2(b.totals.dividends), tax: round2(b.totals.tax) }
+  }
+  const head = (b: Book) => {
+    const waiting = b.orders.length
+    return `נקנו ${b.holdings.length} מניות בשער הנעילה של היום${waiting ? ` · ${waiting === 1 ? 'פקודה אחת ממתינה' : `${waiting} פקודות ממתינות`} ליום המסחר הבא` : ''}`
+  }
+  e.journal.push({
+    date, takenAt: snap.takenAt, kind: 'review', headline: head(e), lines,
+    ...(e.weighted ? { weightedHeadline: head(e.weighted), weighted: wlines } : {}),
+  })
+  mark(e, date)
+  return { exp: e, filled: true }
 }

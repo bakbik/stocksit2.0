@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
+  RULES, afterClose, allocate, commission, controlValue, fillOpeningSameDay, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
   type CorporateEvent, type Experiment, type Market,
 } from './experiment'
 import { screenStock } from './screen'
@@ -475,4 +475,56 @@ test('an experiment that started without the second portfolio gets it on the nex
   assert.deepEqual(joined.weighted!.orders.map((o) => o.id).sort((a, b) => a - b), ids(late))
   assert.equal(joined.weighted!.holdings.length, 0) // placed today, so not filled at today's close
   assert.equal(run(joined, 3, 3).weighted!.holdings.length, 10)
+})
+
+// ---------- the one-time same-day opening fill ----------
+
+test('opening orders can fill at the opening day\'s close, once, in both portfolios and the controls', () => {
+  const later = '2026-12-04T21:00:00.000Z' // the same Friday, after the close
+  const { exp: e, filled } = fillOpeningSameDay(start(), snap(later, base()), market(0))
+  assert.equal(filled, true)
+  for (const b of [e, e.weighted!]) {
+    assert.equal(b.holdings.length, 10)
+    assert.equal(b.orders.length, 0)
+    for (const h of b.holdings) {
+      assert.equal(h.buyDate, DAYS[0])
+      assert.equal(h.buyPrice, 1000)
+    }
+    near(b.totals.fees, 50)
+    near(portfolioValue(b), 10_000 - 50)
+  }
+  assert.equal(e.controls.sp500.buyDate, DAYS[0])
+  assert.equal(e.controls.sp500.units, maxUnits(10_000, 260))
+  assert.equal(e.lastReviewDate, DAYS[0])
+  const entry = last(e)
+  assert.equal(entry.date, DAYS[0])
+  assert.ok(entry.lines[0].text.includes('חריגה חד-פעמית'))
+  assert.match(entry.headline, /נקנו 10 מניות/)
+  assert.deepEqual(e.marks.map((m) => m.date), [DAYS[0]]) // the opening day's mark, now invested
+  near(e.marks[0].portfolio, 9950)
+
+  // only once
+  assert.equal(fillOpeningSameDay(e, snap(later, base()), market(0)).filled, false)
+  // and the next trading day carries on as usual
+  const monday = step(e, snap(at(1), base()), market(1))
+  assert.equal(monday.action, 'reviewed')
+  assert.equal(monday.exp.trades.length, 10)
+})
+
+test('the same-day fill keeps the turnover limit: a thin order waits for the next trading day', () => {
+  const thin = change(base(), 1, mk(1, 0.6, 1000, { turnover: 7 })) // ₪7,000 a day: ₪1,400 is the most one order may be
+  const e0 = step(null, snap(at(0), base()), market(0)).exp
+  const { exp: e } = fillOpeningSameDay(e0, snap('2026-12-04T21:00:00.000Z', thin), market(0))
+  assert.equal(e.holdings.some((h) => h.id === 1), true) // ₪1,000 in the equal portfolio fits
+  assert.equal(e.weighted!.holdings.some((h) => h.id === 1), false) // ₪2,000 in the weighted one does not
+  assert.deepEqual(e.weighted!.orders.map((o) => [o.id, o.tries]), [[1, 1]])
+  assert.ok(last(e).weightedHeadline!.includes('פקודה אחת ממתינה'))
+  const monday = run(e, 1, 1)
+  assert.equal(monday.weighted!.holdings.find((h) => h.id === 1)!.buyDate, DAYS[1])
+})
+
+test('the same-day fill refuses another day, a snapshot before the close, or a portfolio that has traded', () => {
+  assert.equal(fillOpeningSameDay(start(), snap(at(1), base()), market(1)).filled, false)
+  assert.equal(fillOpeningSameDay(start(), snap('2026-12-04T10:00:00.000Z', base()), market(0)).filled, false)
+  assert.equal(fillOpeningSameDay(run(start(), 1, 1), snap(at(0), base()), market(0)).filled, false)
 })
