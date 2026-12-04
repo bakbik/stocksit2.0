@@ -67,16 +67,18 @@ function Lines({ lines }: { lines: JournalLine[] }) {
   )
 }
 
-function Entry({ entry, mark, prev, startDate }: { entry: JournalEntry; mark?: Mark; prev?: Mark; startDate: string }) {
+type Side = 'equal' | 'weighted'
+
+/** One day in one portfolio's journal. */
+function Entry({ entry, side, mark, prev, startDate }: { entry: JournalEntry; side: Side; mark?: Mark; prev?: Mark; startDate: string }) {
   const change = (k: 'portfolio' | 'weighted' | 'sp500' | 'ta125') => {
     const a = mark?.[k]
     const b = prev?.[k]
     return a != null && b != null ? a / b - 1 : null
   }
   const day = dayNo(entry.date) - dayNo(startDate)
-  const second = entry.weighted ?? []
-  // on a day when the second portfolio did nothing the first did not, its lines only repeat the first's
-  const showSecond = second.length > 0 && (entry.weightedHeadline !== entry.headline || second.some((l) => l.tone !== 'note'))
+  const headline = side === 'weighted' ? (entry.weightedHeadline ?? entry.headline) : entry.headline
+  const lines = side === 'weighted' ? (entry.weighted ?? []) : entry.lines
   return (
     <li>
       <div className="j-date">
@@ -84,22 +86,15 @@ function Entry({ entry, mark, prev, startDate }: { entry: JournalEntry; mark?: M
         <span>{day === 0 ? 'פתיחה' : <>יום <N>{day}</N></>}</span>
       </div>
       <div>
-        <h3>{entry.headline}</h3>
+        <h3>{headline}</h3>
         {mark && prev && (
           <p className="j-day">
-            <span>התיק השווה {signed(change('portfolio'))}</span>
-            {change('weighted') != null && <span>לפי פוטנציאל {signed(change('weighted'))}</span>}
+            <span>התיק {signed(change(side === 'weighted' ? 'weighted' : 'portfolio'))}</span>
             <span>S&amp;P 500 {signed(change('sp500'))}</span>
             <span>ת&quot;א 125 {signed(change('ta125'))}</span>
           </p>
         )}
-        <Lines lines={entry.lines} />
-        {showSecond && (
-          <>
-            <h4 className="j-sub">התיק לפי פוטנציאל{entry.weightedHeadline ? `: ${entry.weightedHeadline}` : ''}</h4>
-            <Lines lines={second} />
-          </>
-        )}
+        <Lines lines={lines} />
       </div>
     </li>
   )
@@ -133,11 +128,9 @@ function BookView({ book, weighted, initial, screened }: { book: Book; weighted:
 
   return (
     <section className="book">
-      <h2 className="sec">{weighted ? 'התיק לפי פוטנציאל' : 'התיק השווה'}</h2>
-
       {orders.length > 0 && (
         <>
-          <h3 className="sub">פקודות ממתינות</h3>
+          <h2 className="sec">פקודות ממתינות</h2>
           {buys.length > 0 && !weighted && (
             <p className="xp-how">
               <N>{shekel(buyBudget)}</N> מתחלקים שווה בין <N>{buys.length}</N> {buys.length === 1 ? 'מניה' : 'מניות'}, כ-<N>{shekel(buyBudget / buys.length)}</N> לכל אחת.
@@ -222,7 +215,7 @@ function BookView({ book, weighted, initial, screened }: { book: Book; weighted:
         </>
       )}
 
-      <h3 className="sub">מה בתיק</h3>
+      <h2 className="sec">מה בתיק</h2>
       <div className="tablewrap scroll">
         <table className="fin hold">
           <thead>
@@ -306,7 +299,8 @@ function BookView({ book, weighted, initial, screened }: { book: Book; weighted:
   )
 }
 
-export default async function ExperimentPage() {
+export default async function ExperimentPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const side: Side = (await searchParams).tab === 'weighted' ? 'weighted' : 'equal'
   const [exp, snap] = await Promise.all([getExperiment(), getSnapshot()])
 
   if (!exp || exp.version !== 2 || exp.marks.length === 0) {
@@ -337,21 +331,25 @@ export default async function ExperimentPage() {
 
   const screened = new Map((snap ? screenAll(snap.stocks) : []).map((x) => [x.stock.id, x]))
   const markBy = new Map(exp.marks.map((m, i) => [m.date, { mark: m, prev: exp.marks[i - 1] }]))
-  const journal = [...exp.journal].reverse()
-  const trades = [
-    ...exp.trades.map((t) => ({ ...t, book: 'שווה' })),
-    ...(second?.trades ?? []).map((t) => ({ ...t, book: 'לפי פוטנציאל' })),
-  ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+  const shown: Side = side === 'weighted' && second ? 'weighted' : 'equal'
+  const book = shown === 'weighted' ? second! : exp
+  const journal = [...exp.journal].reverse().filter((j) => shown === 'equal' || j.weightedHeadline != null || (j.weighted?.length ?? 0) > 0)
+  const trades = [...book.trades].reverse()
   const entry = (e: JournalEntry) => (
-    <Entry key={e.date + e.kind} entry={e} mark={markBy.get(e.date)?.mark} prev={markBy.get(e.date)?.prev} startDate={exp.startDate} />
+    <Entry key={e.date + e.kind} entry={e} side={shown} mark={markBy.get(e.date)?.mark} prev={markBy.get(e.date)?.prev} startDate={exp.startDate} />
   )
+  const valueOf = (k: Side) => (k === 'weighted' ? (last.weighted ?? exp.initial) : last.portfolio)
+  const tabs: { key: Side; label: string; href: string }[] = [
+    { key: 'equal', label: 'התיק השווה', href: '/experiment' },
+    ...(second ? [{ key: 'weighted' as const, label: 'התיק לפי פוטנציאל', href: '/experiment?tab=weighted' }] : []),
+  ]
 
   return (
     <>
       <div className="head">
         <h1 className="count wide">
-          <b className={`num${ret(last.portfolio) < 0 ? ' neg' : ''}`}>{pct(ret(last.portfolio), { digits: 2 })}</b>
-          <span>התיק השווה, מאז <N>{dayLabel(exp.startDate, true)}</N></span>
+          <b className={`num${ret(valueOf(shown)) < 0 ? ' neg' : ''}`}>{pct(ret(valueOf(shown)), { digits: 2 })}</b>
+          <span>{shown === 'weighted' ? 'התיק לפי פוטנציאל' : 'התיק השווה'}, מאז <N>{dayLabel(exp.startDate, true)}</N></span>
         </h1>
         <div className="funnel xp-strip" aria-label="שווי היום של שני התיקים ושל קבוצות הביקורת">
           <div>
@@ -419,48 +417,27 @@ export default async function ExperimentPage() {
         </div>
       </details>
 
-      <div className="xp-cols">
-        <div className="xp-stack">
-          <BookView book={exp} weighted={false} initial={exp.initial} screened={screened} />
-          {second && <BookView book={second} weighted initial={exp.initial} screened={screened} />}
+      <nav className="tabs xp-tabs" aria-label="איזה תיק להציג">
+        {tabs.map((t) => (
+          <Link key={t.key} href={t.href} scroll={false} aria-current={t.key === shown ? 'page' : undefined}>
+            {t.label}
+            <span className="n">
+              <N>{shekel(valueOf(t.key))}</N> {signed(ret(valueOf(t.key)))}
+            </span>
+          </Link>
+        ))}
+      </nav>
+      <p className="xp-tabnote">
+        {shown === 'weighted'
+          ? <>אותן מניות ואותם כללים כמו בתיק השווה, אבל הכסף מתחלק לפי הפוטנציאל של כל מניה, ולא יותר מ-<N>{Math.round(RULES.maxWeight * 100)}%</N> למניה אחת.</>
+          : <>כל מניה מקבלת סכום שווה.</>}{' '}
+        הגרף למעלה מציג תמיד את ארבע הקבוצות.
+      </p>
 
-          <section>
-            <h2 className="sec">קבוצות הביקורת</h2>
-            <div className="tablewrap scroll">
-              <table className="fin hold">
-                <thead>
-                  <tr><th>קרן סל</th><th>יחידות</th><th className="w">שער קנייה</th><th>שער אחרון</th><th>שילמנו</th><th>מזומן</th><th>שווי היום</th></tr>
-                </thead>
-                <tbody>
-                  {(['sp500', 'ta125'] as const).map((k) => {
-                    const c = exp.controls[k]
-                    const plan = !c.buyDate && c.lastPrice != null ? maxUnits(c.cash, c.lastPrice / 100) : null
-                    return (
-                      <tr key={k}>
-                        <td className="name">{CONTROLS[k].name}{!c.buyDate && <small>פקודת קנייה ממתינה</small>}</td>
-                        <td className="num"><b>{c.buyDate ? price(c.units) : plan != null ? `כ-${price(plan)}` : '—'}</b></td>
-                        <td className="num w">{price(c.buyPrice)}</td>
-                        <td className="num">{price(c.lastPrice)}</td>
-                        <td className="num">
-                          {c.buyDate && c.buyPrice != null
-                            ? shekel((c.units * c.buyPrice) / 100 + c.fee, 2)
-                            : plan != null && c.lastPrice != null
-                              ? `כ-${shekel((plan * c.lastPrice) / 100 + commission((plan * c.lastPrice) / 100), 2)}`
-                              : '—'}
-                        </td>
-                        <td className="num">{shekel(c.cash, 2)}</td>
-                        <td className="num">{shekel(last[k], 2)}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <p className="note">כל קבוצה קונה כמה יחידות שלמות שנכנסות ב-<N>{shekel(exp.initial)}</N> אחרי העמלה, באותו יום שבו נקנות המניות, ולא נוגעת בהן יותר.</p>
-          </section>
-        </div>
+      <div className="xp-panel">
+        <BookView book={book} weighted={shown === 'weighted'} initial={exp.initial} screened={screened} />
 
-        <section>
+        <section className="xp-sec">
           <h2 className="sec">יומן</h2>
           <ol className="journal">{journal.slice(0, JOURNAL_SHOWN).map(entry)}</ol>
           {journal.length > JOURNAL_SHOWN && (
@@ -470,41 +447,76 @@ export default async function ExperimentPage() {
             </details>
           )}
         </section>
+
+        {trades.length > 0 && (
+          <details className="fold xp-sec">
+            <summary>כל העסקאות של התיק (<N>{trades.length}</N>)</summary>
+            <div className="tablewrap scroll">
+              <table className="fin hold">
+                <thead>
+                  <tr><th>תאריך</th><th>פעולה</th><th>מניה</th><th>מניות</th><th>שער</th><th>סכום</th><th>עמלה</th><th>רווח</th><th>מס</th></tr>
+                </thead>
+                <tbody>
+                  {trades.map((t, i) => (
+                    <tr key={i} title={t.reason}>
+                      <td className="num">{dayLabel(t.date, true)}</td>
+                      <td>{t.side === 'buy' ? 'קנייה' : 'מכירה'}</td>
+                      <td className="name"><Link href={`/stock/${t.id}`}>{t.name}</Link></td>
+                      <td className="num">{price(t.units)}</td>
+                      <td className="num">{price(t.price)}</td>
+                      <td className="num">{shekel(t.amount, 2)}</td>
+                      <td className="num">{shekel(t.fee, 2)}</td>
+                      <td>{t.profit != null ? <span className={`num${t.profit < 0 ? ' neg' : ''}`}>{shekel(t.profit, 2)}</span> : ''}</td>
+                      <td className="num">{t.tax != null ? shekel(t.tax, 2) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
       </div>
+
+      <section className="xp-sec">
+        <h2 className="sec">קבוצות הביקורת</h2>
+        <div className="tablewrap scroll">
+          <table className="fin hold">
+            <thead>
+              <tr><th>קרן סל</th><th>יחידות</th><th className="w">שער קנייה</th><th>שער אחרון</th><th>שילמנו</th><th>מזומן</th><th>שווי היום</th></tr>
+            </thead>
+            <tbody>
+              {(['sp500', 'ta125'] as const).map((k) => {
+                const c = exp.controls[k]
+                const plan = !c.buyDate && c.lastPrice != null ? maxUnits(c.cash, c.lastPrice / 100) : null
+                return (
+                  <tr key={k}>
+                    <td className="name">{CONTROLS[k].name}{!c.buyDate && <small>פקודת קנייה ממתינה</small>}</td>
+                    <td className="num"><b>{c.buyDate ? price(c.units) : plan != null ? `כ-${price(plan)}` : '—'}</b></td>
+                    <td className="num w">{price(c.buyPrice)}</td>
+                    <td className="num">{price(c.lastPrice)}</td>
+                    <td className="num">
+                      {c.buyDate && c.buyPrice != null
+                        ? shekel((c.units * c.buyPrice) / 100 + c.fee, 2)
+                        : plan != null && c.lastPrice != null
+                          ? `כ-${shekel((plan * c.lastPrice) / 100 + commission((plan * c.lastPrice) / 100), 2)}`
+                          : '—'}
+                    </td>
+                    <td className="num">{shekel(c.cash, 2)}</td>
+                    <td className="num">{shekel(last[k], 2)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="note">כל קבוצה קונה כמה יחידות שלמות שנכנסות ב-<N>{shekel(exp.initial)}</N> אחרי העמלה, באותו יום שבו נקנות המניות, ולא נוגעת בהן יותר.</p>
+      </section>
 
       <section className="xp-sec" id="rules">
         <h2 className="sec">כללי הניסוי</h2>
         <Rules />
       </section>
 
-      {trades.length > 0 && (
-        <details className="fold xp-sec">
-          <summary>כל העסקאות (<N>{trades.length}</N>)</summary>
-          <div className="tablewrap scroll">
-            <table className="fin hold">
-              <thead>
-                <tr><th>תאריך</th><th>תיק</th><th>פעולה</th><th>מניה</th><th>מניות</th><th>שער</th><th>סכום</th><th>עמלה</th><th>רווח</th><th>מס</th></tr>
-              </thead>
-              <tbody>
-                {trades.map((t, i) => (
-                  <tr key={i} title={t.reason}>
-                    <td className="num">{dayLabel(t.date, true)}</td>
-                    <td>{t.book}</td>
-                    <td>{t.side === 'buy' ? 'קנייה' : 'מכירה'}</td>
-                    <td className="name"><Link href={`/stock/${t.id}`}>{t.name}</Link></td>
-                    <td className="num">{price(t.units)}</td>
-                    <td className="num">{price(t.price)}</td>
-                    <td className="num">{shekel(t.amount, 2)}</td>
-                    <td className="num">{shekel(t.fee, 2)}</td>
-                    <td>{t.profit != null ? <span className={`num${t.profit < 0 ? ' neg' : ''}`}>{shekel(t.profit, 2)}</span> : ''}</td>
-                    <td className="num">{t.tax != null ? shekel(t.tax, 2) : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
     </>
   )
 }
