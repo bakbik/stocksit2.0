@@ -21,12 +21,19 @@ as one JSON snapshot (`src/lib/store.ts`): Postgres table `yeter_snapshots` when
 ## The experiment
 
 `src/lib/experiment.ts` is the rulebook as a pure function (`step`): yesterday's state plus today's
-snapshot and index quotes give today's state, trades and journal entry. `src/lib/experiment.test.ts`
-covers every rule. Each refresh runs one step (`src/lib/experimentRun.ts`): prices are marked on every
-snapshot, decisions are made once a day on a snapshot taken after the Tel Aviv close. Index levels come
-from Bizportal, the dollar from the Bank of Israel (`src/lib/quotes.ts`). The state is one JSON document:
-Postgres table `yeter_experiment`, or `.data/experiment.json` locally. `npm run experiment` runs a step
-on the latest stored snapshot without scraping.
+snapshot and market data give today's state, orders, trades and journal entry.
+`src/lib/experiment.test.ts` covers every rule. It is meant to be realistic for a small account at an
+Israeli online broker: a decision becomes an order that fills at the next trading day's close, whole
+shares only, 0.1% commission with a ₪5 minimum, no fill above 20% of the day's turnover, dividends net
+of withholding tax, 25% tax on realised gains. The control groups buy a real S&P 500 fund and a real
+TA-125 fund on the same terms and hold them.
+
+Each refresh runs one step (`src/lib/experimentRun.ts`): prices are marked on every snapshot; orders
+fill and decisions are made once a day, on a snapshot taken after the Tel Aviv close. Fund prices and
+the holdings' dividend tables come from Bizportal (`src/lib/quotes.ts`). The state is one JSON
+document: Postgres table `yeter_experiment`, or `.data/experiment.json` locally. A stored state
+with an older `version` is replaced by a fresh start. `npm run experiment` runs a step on the
+latest stored snapshot without scraping.
 
 ## Run locally
 

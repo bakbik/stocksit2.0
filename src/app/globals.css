@@ -387,3 +387,9 @@ table.fin { width: 100%; border-collapse: collapse; background: var(--paper); bo
   .xp-strip div:nth-child(even) { border-inline-start: 1px solid var(--line); }
   .xp-lede { margin-top: 0; }
 }
+.xp-stack { display: grid; gap: 28px; min-width: 0; }
+.hold td.reason, .hold th.reason { white-space: normal; text-align: start; min-width: 22ch; color: var(--shadow); font-size: 13px; }
+.hold th.reason { color: var(--shadow); }
+.j-lines li.order .j-tone { color: var(--ink); }
+.j-lines li.income .j-tone { color: var(--shutter); }
+.j-lines li { grid-template-columns: 54px minmax(0, 1fr); }

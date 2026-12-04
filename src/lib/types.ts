@@ -15,6 +15,7 @@ export interface StockData {
   price: number | null // agorot
   changePct: number | null
   marketCap: number | null // thousands ₪
+  turnover?: number | null // the day's turnover, thousands ₪ (absent in snapshots taken before the experiment)
   peRaw: string | null // as shown, e.g. "12.4" or "הפסד"
   pe: number | null
   quarters: FinancialPeriod[] // newest first

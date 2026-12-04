@@ -1,40 +1,47 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RULES, afterClose, israelDate, portfolioValue, controlValues, step, type Experiment, type Quotes } from './experiment'
+import {
+  RULES, afterClose, allocate, commission, controlValue, israelDate, maxUnits, portfolioValue, step,
+  type CorporateEvent, type Experiment, type Market,
+} from './experiment'
 import { screenStock } from './screen'
 import type { FinancialPeriod, Snapshot, StockData } from './types'
 
 const P = (period: string, revenue: number, netProfit: number): FinancialPeriod => ({ period, totalAssets: 1000, equity: 500, revenue, netProfit })
 
-/** A Q3 stock whose screen gives exactly this potential (negative = not a buy). */
+/** A Q3 stock whose screen gives exactly this potential (negative = not a buy). Price in agorot. */
 function mk(id: number, potential: number, price = 1000, over: Partial<StockData> = {}): StockData {
   const q4 = 400 / (1 + potential) - 300 // makes last-4-quarters profit equal the implied profit
   return {
-    id, name: `s${id}`, url: '', price, changePct: 0, pe: 10, peRaw: '10', marketCap: (300 + q4) * 10,
+    id, name: `s${id}`, url: '', price, changePct: 0, pe: 10, peRaw: '10', marketCap: (300 + q4) * 10, turnover: 1000,
     quarters: [P('Q3/2026', 100, 100), P('Q2/2026', 100, 100), P('Q1/2026', 100, 100), P('Q4/2025', 100, q4), P('Q3/2025', 100, 50)],
     years: [P('Y/2025', 300, 200)],
     returns: { m3: null, m12: null, y3: null }, error: null, ...over,
   }
 }
 
-const FRI = '2026-12-04T20:00:00.000Z' // 22:00 in Israel, after the close
+// 20:00 UTC is 22:00 in Israel, after the close
+const DAYS = ['2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17']
+const at = (d: number) => `${DAYS[d]}T20:00:00.000Z`
 const SAT = '2026-12-05T20:00:00.000Z'
 const MON_NOON = '2026-12-07T10:00:00.000Z'
-const MON = '2026-12-07T20:00:00.000Z'
-const TUE = '2026-12-08T20:00:00.000Z'
-const WED = '2026-12-09T20:00:00.000Z'
-const THU = '2026-12-10T20:00:00.000Z'
 
-const Q: Quotes = { sp500: 7000, usdIls: 3.3, ta125: 4000 }
+/** Fund prices drift a little every day, so a trading day never looks like a holiday. */
+const market = (d: number, events: Record<string, CorporateEvent[]> = {}): Market => ({ sp500: 26000 + d * 10, ta125: 4000 + d, events })
 const snap = (takenAt: string, stocks: StockData[]): Snapshot => ({ takenAt, stocks })
-const near = (a: number, b: number, eps = 0.02) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`)
+const near = (a: number, b: number, eps = 0.011) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`)
 
 // 12 buys: s1 has the highest potential (60%), s12 the lowest (5%)
 const base = () => Array.from({ length: 12 }, (_, i) => mk(i + 1, 0.6 - i * 0.05))
-const start = () => step(null, snap(FRI, base()), Q).exp!
-/** Started, plus one quiet Monday: by Tuesday every stock on the list has been there 3 reviews. */
-const settled = () => step(start(), snap(MON, base()), Q).exp!
+const change = (stocks: StockData[], id: number, to: StockData) => stocks.map((s) => (s.id === id ? to : s))
+const start = () => step(null, snap(at(0), base()), market(0)).exp
+/** Run consecutive days from `e`; `stocksOn(d)` gives that day's stocks. */
+function run(e: Experiment, from: number, to: number, stocksOn: (d: number) => StockData[] = base, events: Record<string, CorporateEvent[]> = {}) {
+  for (let d = from; d <= to; d++) e = step(e, snap(at(d), stocksOn(d)), market(d, events)).exp
+  return e
+}
 const ids = (e: Experiment) => e.holdings.map((h) => h.id).sort((a, b) => a - b)
+const last = (e: Experiment) => e.journal.at(-1)!
 
 test('the helper builds stocks with the potential it was asked for', () => {
   const r = screenStock(mk(1, 0.3))
@@ -45,166 +52,285 @@ test('the helper builds stocks with the potential it was asked for', () => {
 
 test('Israel dates and the closing bell', () => {
   assert.equal(israelDate('2026-12-04T22:30:00.000Z'), '2026-12-05')
-  assert.equal(afterClose(FRI), true)
+  assert.equal(afterClose(at(0)), true)
   assert.equal(afterClose('2026-12-04T11:00:00.000Z'), false) // Friday 13:00
   assert.equal(afterClose(SAT), false)
   assert.equal(afterClose('2026-12-06T20:00:00.000Z'), false) // Sunday: no trading
   assert.equal(afterClose(MON_NOON), false)
-  assert.equal(afterClose(MON), true)
+  assert.equal(afterClose(at(1)), true)
 })
 
-test('start: top 10 of the buy list, equal money, all three groups at exactly the initial sum', () => {
-  const { exp, action } = step(null, snap(FRI, base()), Q)
-  const e = exp!
+test('commission has a floor, and shares come whole', () => {
+  assert.equal(commission(1000), 5)
+  assert.equal(commission(10_000), 10)
+  assert.equal(maxUnits(1000, 100), 9) // 10 shares would cost 1,000 + 5
+  assert.equal(maxUnits(1000, 99.5), 10) // 995 + 5
+  assert.equal(maxUnits(50, 100), 0)
+})
+
+test('allocate: equal shares first, then the leftover to the smallest positions, never over budget', () => {
+  const prices = [340.2, 248.6, 63.42, 26.89, 7.31, 7.515, 3.812, 1.973, 1.433, 238.8]
+  const units = allocate(10_000, prices)
+  const spent = units.reduce((sum, u, i) => sum + u * prices[i] + commission(u * prices[i]), 0)
+  assert.ok(units.every((u) => Number.isInteger(u) && u > 0))
+  assert.ok(spent <= 10_000)
+  assert.ok(10_000 - spent < 1.433 + 0.01, `left ${10_000 - spent}`) // not even the cheapest share fits
+  const amounts = units.map((u, i) => u * prices[i])
+  assert.ok(Math.max(...amounts) - Math.min(...amounts) < 340.2 + 1, 'positions differ by less than the dearest share')
+})
+
+test('start: nothing is bought yet. Orders wait for the next trading day', () => {
+  const { exp: e, action } = step(null, snap(at(0), base()), market(0))
   assert.equal(action, 'started')
-  assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-  for (const h of e.holdings) near(h.cost, 1000, 1e-6)
-  near(e.cash, 0, 1e-6)
-  const net = RULES.initial
-  near(portfolioValue(e), net)
-  near(controlValues(e).sp500, net)
-  near(controlValues(e).ta125, net)
-  assert.equal(e.trades.length, 10)
-  assert.equal(e.journal.length, 1)
+  assert.equal(e.holdings.length, 0)
+  assert.deepEqual(e.orders.map((o) => o.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.equal(e.cash, RULES.initial)
+  assert.deepEqual(e.marks, [{ date: DAYS[0], portfolio: 10_000, sp500: 10_000, ta125: 10_000 }])
   assert.equal(e.journal[0].kind, 'start')
-  assert.deepEqual(e.marks.map((m) => m.date), ['2026-12-04'])
 })
 
-test('no start without index quotes or without a buy list', () => {
-  assert.equal(step(null, snap(FRI, base()), { ...Q, usdIls: null }).action, 'waiting')
-  assert.equal(step(null, snap(FRI, [mk(1, -0.2)]), Q).action, 'waiting')
+test('orders fill at the next close, at that day\'s prices, in whole shares, with commission', () => {
+  const monday = base().map((s) => ({ ...s, price: 1100 })) // everything opened 10% higher than when we decided
+  const e = step(start(), snap(at(1), monday), market(1)).exp
+  assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.equal(e.orders.length, 0)
+  for (const h of e.holdings) {
+    assert.equal(h.buyPrice, 1100)
+    assert.equal(h.buyDate, DAYS[1])
+    assert.ok(Number.isInteger(h.units))
+    near(h.cost, h.units * 11 + 5)
+  }
+  near(e.totals.fees, 50)
+  assert.ok(e.cash >= 0 && e.cash < 11)
+  near(portfolioValue(e), 10_000 - 50)
+  // the controls bought the same day, on the same terms
+  for (const [c, price] of [[e.controls.sp500, 26010], [e.controls.ta125, 4001]] as const) {
+    assert.equal(c.buyDate, DAYS[1])
+    assert.equal(c.units, maxUnits(10_000, price / 100))
+    near(controlValue(c), 10_000 - c.fee)
+    assert.ok(c.cash < price / 100 + 10)
+  }
+  assert.match(last(e).headline, /נקנו 10 מניות/)
 })
 
-test('before the close and on weekends: prices are marked, nothing is decided', () => {
-  const e0 = start()
-  const stocks = base().map((s) => ({ ...s, price: 1100 })) // +10% everywhere
-  for (const at of [SAT, MON_NOON]) {
-    const { exp, action } = step(e0, snap(at, stocks), Q)
+test('before the close and on weekends: prices are marked, nothing fills, nothing is decided', () => {
+  for (const when of [SAT, MON_NOON]) {
+    const { exp, action } = step(start(), snap(when, base()), market(1))
     assert.equal(action, 'marked')
-    assert.equal(exp!.journal.length, 1)
-    assert.equal(exp!.trades.length, 10)
-    near(exp!.marks.at(-1)!.portfolio, RULES.initial * 1.1)
+    assert.equal(exp.orders.length, 10)
+    assert.equal(exp.journal.length, 1)
   }
 })
 
-test('one review per day', () => {
-  const a = step(start(), snap(MON, base()), Q)
+test('one review per day, and a weekday where nothing moved is a holiday', () => {
+  const a = step(start(), snap(at(1), base()), market(1))
   assert.equal(a.action, 'reviewed')
-  const b = step(a.exp, snap('2026-12-07T21:00:00.000Z', base()), Q)
-  assert.equal(b.action, 'marked')
-  assert.equal(b.exp!.journal.length, 2)
-  assert.equal(b.exp!.marks.length, 2)
+  assert.equal(step(a.exp, snap('2026-12-07T21:00:00.000Z', base()), market(1)).action, 'marked')
+  assert.equal(step(a.exp, snap(at(2), base()), market(1)).action, 'marked') // same fund prices, same stock prices
+  assert.equal(step(a.exp, snap(at(2), base()), market(2)).action, 'reviewed')
 })
 
 test('a quiet day says so, and names the next candidate', () => {
-  const e = step(settled(), snap(TUE, base()), Q).exp!
-  const entry = e.journal.at(-1)!
-  assert.match(entry.headline, /אין פעולות/)
+  const e = run(start(), 1, 2)
+  assert.match(last(e).headline, /אין פעולות/)
   assert.equal(e.trades.length, 10)
-  assert.ok(entry.lines.some((l) => l.tone === 'note' && l.text.includes('s11')))
+  assert.ok(last(e).lines.some((l) => l.tone === 'note' && l.text.includes('s11')))
 })
 
-test('off the buy list three reviews in a row: sold, and the cash goes to the next on the list', () => {
-  // s10 drops to a negative potential; s11 and s12 stay too close for a swap
-  const day = () => base().map((s) => (s.id === 10 ? mk(10, -0.05, 1200) : s))
-  let e = step(start(), snap(MON, day()), Q).exp!
-  assert.equal(e.holdings.find((h) => h.id === 10)!.offDays, 1)
-  assert.ok(e.journal.at(-1)!.lines.some((l) => l.tone === 'watch' && l.id === 10))
-  e = step(e, snap(TUE, day()), Q).exp!
+test('off the buy list three reviews in a row: a sell order, filled the day after, tax withheld, the place refilled', () => {
+  // from Tuesday s10 has a negative potential and trades at 12.00
+  const off = (d: number) => (d >= 2 ? change(base(), 10, mk(10, -0.05, 1200)) : base())
+  let e = run(start(), 1, 3, off)
   assert.equal(e.holdings.find((h) => h.id === 10)!.offDays, 2)
-  e = step(e, snap(WED, day()), Q).exp!
+  assert.ok(last(e).lines.some((l) => l.tone === 'watch' && l.id === 10))
+
+  e = run(e, 4, 4, off) // third review: orders only
+  assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['sell 10', 'buy 11'])
+  assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  const h = e.holdings.find((x) => x.id === 10)!
+
+  e = run(e, 5, 5, off)
   assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 11])
   const sale = e.trades.find((t) => t.side === 'sell')!
-  assert.equal(sale.id, 10)
-  near(sale.profit!, 200 - 1.2, 0.01) // +20% on ₪1,000, less the 0.1% selling commission
-  near(e.cash, 0, 1e-6)
-  assert.match(e.journal.at(-1)!.headline, /נמכרו: s10 · נקנו: s11/)
+  near(sale.amount, h.units * 12)
+  near(sale.profit!, h.units * 12 - 5 - h.cost)
+  near(sale.tax!, sale.profit! * 0.25)
+  near(e.totals.tax, sale.tax!)
+  const bought = e.holdings.find((x) => x.id === 11)!
+  assert.equal(bought.units, maxUnits(sale.amount - 5 - sale.tax! + (10_000 - 50 - 10 * 0 - e.trades.slice(0, 10).reduce((s, t) => s + t.amount, 0)), 10))
+  assert.match(last(e).headline, /נמכרו: s10 · נקנו: s11/)
 })
 
 test('back on the list before the third review: the count starts over', () => {
-  const off = () => base().map((s) => (s.id === 10 ? mk(10, -0.05) : s))
-  let e = step(start(), snap(MON, off()), Q).exp!
-  e = step(e, snap(TUE, off()), Q).exp!
-  e = step(e, snap(WED, base()), Q).exp!
+  const off = change(base(), 10, mk(10, -0.05))
+  let e = run(start(), 1, 3, (d) => (d >= 2 ? off : base())) // off on Tue, Wed
+  e = run(e, 4, 4) // back on Thursday
   assert.equal(e.holdings.find((h) => h.id === 10)!.offDays, 0)
-  e = step(e, snap(THU, off()), Q).exp!
+  e = run(e, 5, 5, () => off)
   assert.equal(e.holdings.find((h) => h.id === 10)!.offDays, 1)
-  assert.equal(e.trades.length, 10)
+  assert.equal(e.orders.length, 0)
 })
 
 test('swap: realised potential makes room for a stock with 15 points more', () => {
-  // s1 ran up: potential left 2%. s11 offers 20% → gap 18 points → swap
-  const stocks = base().map((s) => (s.id === 1 ? mk(1, 0.02, 1500) : s.id === 11 ? mk(11, 0.2) : s))
-  const e = step(settled(), snap(TUE, stocks), Q).exp!
+  // by Wednesday s1 ran up (2% potential left, price 15.00); s11 offers 20% → 18 points apart
+  const swap = (d: number) => (d >= 3 ? change(change(base(), 1, mk(1, 0.02, 1500)), 11, mk(11, 0.2)) : base())
+  let e = run(start(), 1, 3, swap)
+  assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['sell 1', 'buy 11'])
+  e = run(e, 4, 4, swap)
   assert.deepEqual(ids(e), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
   const [sale, purchase] = e.trades.slice(-2)
-  assert.equal(sale.side, 'sell')
   assert.equal(sale.id, 1)
   assert.equal(purchase.id, 11)
-  near(e.holdings.find((h) => h.id === 11)!.cost, sale.amount - sale.fee, 0.01)
+  assert.ok(sale.tax! > 0)
 })
 
-test('no swap under 15 points, and at most one swap a day', () => {
-  const close = base().map((s) => (s.id === 1 ? mk(1, 0.02) : s.id === 11 ? mk(11, 0.16) : s))
-  assert.equal(step(settled(), snap(TUE, close), Q).exp!.trades.length, 10)
+test('no swap under 15 points, and no second swap while orders are open', () => {
+  const closeBy = (d: number) => (d >= 3 ? change(change(base(), 1, mk(1, 0.02)), 11, mk(11, 0.16)) : base())
+  assert.equal(run(start(), 1, 3, closeBy).orders.length, 0)
 
-  const two = base().map((s) => (s.id === 1 ? mk(1, 0.01) : s.id === 2 ? mk(2, 0.02) : s.id === 11 ? mk(11, 0.4) : s.id === 12 ? mk(12, 0.39) : s))
-  const e = step(settled(), snap(TUE, two), Q).exp!
-  assert.equal(e.trades.length, 12)
-  assert.deepEqual(ids(e), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  const two = (d: number) =>
+    d >= 3 ? [mk(1, 0.01), mk(2, 0.02), ...base().slice(2, 10), mk(11, 0.4), mk(12, 0.39)] : base()
+  const e = run(start(), 1, 3, two)
+  assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['sell 1', 'buy 11'])
 })
 
-test('a stock new to the buy list waits three reviews before it can be bought', () => {
-  // s13 shows up on Monday with a potential far above the weakest holding
+test('a stock new to the buy list waits three reviews before it can be ordered', () => {
   const withNew = () => [...base(), mk(13, 0.9)]
-  let e = step(start(), snap(MON, withNew()), Q).exp!
-  assert.equal(e.trades.length, 10)
-  assert.ok(e.journal.at(-1)!.lines.some((l) => l.id === 13 && l.text.includes('בדיקה 1 מתוך 3')))
-  e = step(e, snap(TUE, withNew()), Q).exp!
-  assert.equal(e.trades.length, 10)
-  e = step(e, snap(WED, withNew()), Q).exp!
-  assert.deepEqual(ids(e), [1, 2, 3, 4, 5, 6, 7, 8, 9, 13]) // s10, the weakest, made room
+  let e = run(start(), 1, 1, withNew) // first sighting
+  assert.ok(last(e).lines.some((l) => l.id === 13 && l.text.includes('בדיקה 1 מתוך 3')))
+  e = run(e, 2, 2, withNew)
+  assert.equal(e.orders.length, 0)
+  e = run(e, 3, 3, withNew)
+  assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['sell 10', 'buy 13']) // s10, the weakest, makes room
 
   // a stock that drops off the list for a day starts its count again
-  let f = step(start(), snap(MON, withNew()), Q).exp!
-  f = step(f, snap(TUE, base()), Q).exp!
-  f = step(f, snap(WED, withNew()), Q).exp!
+  let f = run(start(), 1, 1, withNew)
+  f = run(f, 2, 2)
+  f = run(f, 3, 3, withNew)
   assert.equal(f.streak[13], 1)
-  assert.equal(f.trades.length, 10)
+  assert.equal(f.orders.length, 0)
+})
+
+test('thin trading: an order bigger than 20% of the day\'s turnover waits; a buy order gives up after 5 days', () => {
+  // from Monday s3 trades ₪2,000 a day: a ₪1,000 order is half of it
+  const thin = () => change(base(), 3, mk(3, 0.5, 1000, { turnover: 2 }))
+  let e = run(start(), 1, 1, thin)
+  assert.deepEqual(ids(e), [1, 2, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(e.orders.map((o) => [o.id, o.tries]), [[3, 1]])
+  assert.ok(e.cash > 900, 'the unfilled order keeps its money')
+  assert.ok(last(e).lines.some((l) => l.id === 3 && l.text.includes('מחזור')))
+
+  const filled = run(e, 2, 2) // turnover is back: fills at Tuesday's close
+  assert.equal(filled.holdings.find((h) => h.id === 3)!.buyDate, DAYS[2])
+
+  e = run(e, 2, 5, thin) // four more thin days: cancelled, and the place goes to the next stock on the list
+  assert.ok(e.journal.some((j) => j.lines.some((l) => l.id === 3 && l.text.includes('בוטלה'))))
+  assert.deepEqual(e.orders.map((o) => `${o.side} ${o.id}`), ['buy 11'])
+  e = run(e, 6, 7, thin)
+  assert.deepEqual(ids(e), [1, 2, 4, 5, 6, 7, 8, 9, 10, 11])
+  assert.equal(e.orders.length, 0) // s3 is left alone for a month
+})
+
+test('no order is sent for a stock that is too thin on the day of the decision', () => {
+  const e = step(null, snap(at(0), change(base(), 2, mk(2, 0.55, 1000, { turnover: 3 }))), market(0)).exp
+  assert.deepEqual(e.orders.map((o) => o.id), [1, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  assert.ok(e.journal[0].lines.some((l) => l.text.includes('דילגנו על s2')))
+})
+
+test('a sell order in a thin stock keeps waiting, and the holding stays in the books', () => {
+  const off = (d: number) => (d >= 2 ? change(base(), 10, mk(10, -0.05, 1000, { turnover: d >= 5 ? 1 : 1000 })) : base())
+  const e = run(start(), 1, 6, off) // order on Thursday, no depth on Friday or Monday
+  assert.ok(e.holdings.some((h) => h.id === 10))
+  assert.deepEqual(e.orders.filter((o) => o.side === 'sell').map((o) => [o.id, o.tries]), [[10, 2]])
+})
+
+test('a share that costs more than the budget: the order is cancelled, the money stays', () => {
+  const e = run(start(), 1, 1, () => change(base(), 4, mk(4, 0.45, 250_000))) // ₪2,500 a share
+  assert.equal(e.holdings.some((h) => h.id === 4), false)
+  assert.equal(e.orders.length, 0)
+  assert.ok(last(e).lines.some((l) => l.id === 4 && l.text.includes('בוטלה')))
+})
+
+test('dividends: a claim from the ex-date, cash on the payment date, net of tax; none for shares bought on the ex-date', () => {
+  const div = (exDate: string, payDate: string): CorporateEvent => ({ kind: 'dividend', label: 'דיבידנד', exDate, payDate, perShare: 50, taxPct: 25 })
+  const events = { 2: [div(DAYS[3], DAYS[5])], 3: [div(DAYS[1], DAYS[2])] } // s3's ex-date is the day we buy
+  let e = run(start(), 1, 3, base, events)
+  const units = e.holdings.find((h) => h.id === 2)!.units
+  const net = Math.round(units * 0.5 * 0.75 * 100) / 100
+  assert.deepEqual(e.receivables.map((r) => [r.id, r.amount, r.payDate]), [[2, net, DAYS[5]]])
+  const cash = e.cash
+  near(portfolioValue(e), cash + units * 10 * 0 + e.holdings.reduce((s, h) => s + h.units * 10, 0) + net)
+  e = run(e, 4, 5, base, events)
+  assert.equal(e.receivables.length, 0)
+  near(e.cash, cash + net)
+  near(e.totals.dividends, net)
+  assert.equal(run(e, 6, 6, base, events).totals.dividends, e.totals.dividends) // counted once
+})
+
+test('an event the experiment cannot compute is flagged, not guessed', () => {
+  const events = { 5: [{ kind: 'other', label: 'הטבה', exDate: DAYS[2], payDate: null, perShare: null, taxPct: null } as CorporateEvent] }
+  const e = run(start(), 1, 2, base, events)
+  assert.ok(last(e).lines.some((l) => l.id === 5 && l.text.includes('הטבה')))
+  assert.equal(e.receivables.length, 0)
+})
+
+test('tax: a later loss gets back tax withheld on an earlier gain', () => {
+  // s9 is sold at a gain (order Thu, fill Fri), s10 at a loss (order Fri, fill Mon)
+  const stocks = (d: number) => {
+    let s = base()
+    if (d >= 2) s = change(s, 9, mk(9, -0.05, 1500))
+    if (d >= 3) s = change(s, 10, mk(10, -0.05, 700))
+    return s
+  }
+  const e = run(start(), 1, 6, stocks)
+  const [gain, loss] = e.trades.filter((t) => t.side === 'sell')
+  assert.equal(gain.id, 9)
+  assert.ok(gain.tax! > 0)
+  assert.equal(loss.id, 10)
+  assert.ok(loss.profit! < 0 && loss.tax! < 0)
+  near(e.tax.paid, 0.25 * Math.max(0, gain.profit! + loss.profit!), 0.02)
+  near(e.totals.tax, e.tax.paid, 0.02)
+})
+
+test('a stock that did not trade at all (no turnover figure) cannot be bought', () => {
+  const e = step(null, snap(at(0), change(base(), 1, mk(1, 0.6, 1000, { turnover: null }))), market(0)).exp
+  assert.equal(e.orders.some((o) => o.id === 1), false)
 })
 
 test('a holding with no data today keeps its last price and gets no decision', () => {
-  const stocks = base().map((s) => (s.id === 3 ? { ...s, price: null, error: 'HTTP 500' } : s))
-  const e = step(start(), snap(MON, stocks), Q).exp!
+  const e = run(start(), 1, 2, (d) => (d === 2 ? change(base(), 3, { ...mk(3, 0.5), price: null, error: 'HTTP 500' }) : base()))
   const h = e.holdings.find((x) => x.id === 3)!
   assert.equal(h.lastPrice, 1000)
   assert.equal(h.offDays, 0)
-  assert.ok(e.journal.at(-1)!.lines.some((l) => l.id === 3 && l.tone === 'note'))
+  assert.ok(last(e).lines.some((l) => l.id === 3 && l.tone === 'note'))
 })
 
 test('a new report is noted, and the holding is judged by it', () => {
   const next = (s: StockData): StockData => ({ ...s, quarters: [P('Q4/2026', 100, 100), ...s.quarters.slice(0, 4)], years: [P('Y/2026', 400, 400), P('Y/2025', 300, 200)] })
-  const stocks = base().map((s) => (s.id === 2 ? next(s) : s))
-  const e = step(start(), snap(MON, stocks), Q).exp!
-  const h = e.holdings.find((x) => x.id === 2)!
-  assert.equal(h.period, 'Q4/2026')
-  assert.ok(e.journal.at(-1)!.lines.some((l) => l.id === 2 && l.text.includes('דוח חדש (Q4/2026)')))
+  const e = run(start(), 1, 2, (d) => (d === 2 ? change(base(), 2, next(mk(2, 0.55))) : base()))
+  assert.equal(e.holdings.find((x) => x.id === 2)!.period, 'Q4/2026')
+  assert.ok(last(e).lines.some((l) => l.id === 2 && l.text.includes('דוח חדש (Q4/2026)')))
 })
 
-test('controls follow their index; a failed quote keeps the last level', () => {
-  const e0 = start()
-  const net = RULES.initial
-  const up = step(e0, snap(MON, base()), { sp500: 7700, usdIls: 3.3, ta125: 3600 }).exp!
-  near(up.marks.at(-1)!.sp500, net * 1.1)
-  near(up.marks.at(-1)!.ta125, net * 0.9)
-  const fx = step(up, snap(TUE, base()), { sp500: null, usdIls: 3.63, ta125: null }).exp!
-  near(fx.marks.at(-1)!.sp500, net * 1.1 * 1.1)
-  near(fx.marks.at(-1)!.ta125, net * 0.9)
+test('controls follow their fund after the purchase; a failed quote keeps the last price', () => {
+  const e1 = run(start(), 1, 1)
+  const { sp500, ta125 } = e1.controls
+  const e2 = step(e1, snap(at(2), base()), { sp500: 28611, ta125: null, events: {} }).exp
+  near(e2.marks.at(-1)!.sp500, sp500.cash + sp500.units * 286.11)
+  near(e2.marks.at(-1)!.ta125, ta125.cash + ta125.units * 40.01)
+})
+
+test('the first, unrealistic version of the experiment is replaced, and the journal says so', () => {
+  const old = { version: 1, holdings: [{ id: 1, units: 15.772 }], marks: [{ date: '2026-12-04', portfolio: 10_000 }] } as unknown as Experiment
+  const { exp, action } = step(old, snap(at(0), base()), market(0))
+  assert.equal(action, 'started')
+  assert.equal(exp.version, 2)
+  assert.ok(exp.journal[0].lines.some((l) => l.text.includes('הותחל מחדש')))
 })
 
 test('step does not mutate the state it was given', () => {
-  const e0 = start()
+  const e0 = run(start(), 1, 1)
   const copy = structuredClone(e0)
-  step(e0, snap(MON, base().map((s) => ({ ...s, price: 900 }))), Q)
+  step(e0, snap(at(2), base().map((s) => ({ ...s, price: 900 }))), market(2))
   assert.deepEqual(e0, copy)
 })

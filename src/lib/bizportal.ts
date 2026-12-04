@@ -49,6 +49,7 @@ export interface IndexEntry {
   price: number | null
   changePct: number | null
   marketCap: number | null // thousands ₪
+  turnover: number | null // the day's turnover, thousands ₪
 }
 
 export function parseIndex(html: string): IndexEntry[] {
@@ -66,6 +67,7 @@ export function parseIndex(html: string): IndexEntry[] {
       price: toNumber(tds.eq(2).text()),
       changePct: toNumber(tds.eq(3).text()),
       marketCap: toNumber(tds.eq(6).text()),
+      turnover: toNumber(tds.eq(4).text()),
     })
   })
   return out
