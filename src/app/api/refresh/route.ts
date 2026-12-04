@@ -4,13 +4,14 @@
 // so it cannot be used to hammer Bizportal or burn function time.
 import { NextResponse } from 'next/server'
 import { scrapeYeter } from '@/lib/bizportal'
-import { runExperiment } from '@/lib/experimentRun'
+import { experimentWaitingToStart, runExperiment } from '@/lib/experimentRun'
 import { listSnapshots, saveSnapshot } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 const MIN_INTERVAL_MS = 60 * 60 * 1000
+const RESTART_INTERVAL_MS = 5 * 60 * 1000
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET
@@ -20,7 +21,10 @@ export async function GET(request: Request) {
   }
   if (!secret) {
     const last = (await listSnapshots(1))[0]
-    if (last && Date.now() - new Date(last).getTime() < MIN_INTERVAL_MS) {
+    const age = last ? Date.now() - new Date(last).getTime() : Infinity
+    // one exception to the hour: a new experiment rulebook waiting to start needs a fresh snapshot
+    const restart = age < MIN_INTERVAL_MS && age >= RESTART_INTERVAL_MS && (await experimentWaitingToStart())
+    if (age < MIN_INTERVAL_MS && !restart) {
       return NextResponse.json({ ok: false, error: 'refreshed less than an hour ago', last }, { status: 429 })
     }
   }

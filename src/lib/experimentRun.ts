@@ -14,6 +14,11 @@ export interface ExperimentRun {
   orders?: number
 }
 
+/** True while the stored experiment predates the current rulebook (or does not exist) and is waiting for a refresh to start. */
+export async function experimentWaitingToStart(): Promise<boolean> {
+  return (await getExperiment().catch(() => null))?.version !== 2
+}
+
 export async function runExperiment(snap: Snapshot): Promise<ExperimentRun> {
   try {
     const prev = await getExperiment()
