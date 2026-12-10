@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  RULES, afterClose, allocate, backfill, commission, controlValue, fillOpeningSameDay, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
+  RULES, afterClose, allocate, backfill, commission, verifyCloses, controlValue, fillOpeningSameDay, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
   type CorporateEvent, type Experiment, type Market,
 } from './experiment'
 import { screenStock } from './screen'
@@ -617,4 +617,53 @@ test('backfill refuses what it cannot know', () => {
   let late = start()
   late = step(late, snap(at(2), base()), market(2)).exp
   assert.throws(() => backfill(late, gapDay(late, DAYS[1], 1100)), /after/)
+})
+
+// ---------- verifyCloses: the next day, check the last mark against the official closes ----------
+
+test('verifyCloses: a price that differs from the official close is corrected in the mark and noted in that day\'s journal', () => {
+  const e = run(start(), 1, 2)
+  const before = structuredClone(e)
+  const official = gapDay(e, DAYS[2], 1000) // the stored prices are 1000 too
+  const s1 = String(e.holdings[0].id)
+  official.prices[s1] = 1200
+  official.sp500 = e.controls.sp500.lastPrice! + 130
+  official.ta125 = e.controls.ta125.lastPrice! // agrees
+
+  const { exp: out, fixed } = verifyCloses(e, official)
+  assert.equal(fixed.length, 2)
+  const m = out.marks.at(-1)!
+  assert.equal(m.date, DAYS[2])
+  near(m.portfolio, e.marks.at(-1)!.portfolio + e.holdings[0].units * 2)
+  const w = e.weighted!.holdings.find((h) => String(h.id) === s1)!
+  near(m.weighted!, e.marks.at(-1)!.weighted! + w.units * 2)
+  near(m.sp500, e.marks.at(-1)!.sp500 + e.controls.sp500.units * 1.3)
+  assert.equal(m.ta125, e.marks.at(-1)!.ta125)
+  // the books show what the mark shows; the prices the next review compares against are kept
+  near(portfolioValue(out), m.portfolio)
+  near(controlValue(out.controls.sp500), m.sp500)
+  assert.equal(out.holdings[0].reviewPrice, e.holdings[0].reviewPrice)
+  assert.equal(out.controls.sp500.reviewPrice, e.controls.sp500.reviewPrice)
+  // one note in that day's entry, in both tabs
+  const j = out.journal.filter((x) => x.date === DAYS[2]).at(-1)!
+  assert.ok(j.lines.at(-1)!.text.includes('שערי הנעילה הרשמיים'))
+  assert.ok(j.weighted!.at(-1)!.text.includes('שערי הנעילה הרשמיים'))
+  assert.deepEqual(e, before)
+})
+
+test('verifyCloses: nothing to correct changes nothing; a missing official price keeps the stored one', () => {
+  const e = run(start(), 1, 2)
+  const same = gapDay(e, DAYS[2], 1000)
+  same.sp500 = e.controls.sp500.lastPrice!
+  same.ta125 = e.controls.ta125.lastPrice!
+  delete same.prices[String(e.holdings[0].id)]
+  const { exp, fixed } = verifyCloses(e, same)
+  assert.deepEqual(fixed, [])
+  assert.deepEqual(exp, e)
+})
+
+test('verifyCloses only checks the last mark, the state the books are still in', () => {
+  const e = run(start(), 1, 2)
+  assert.throws(() => verifyCloses(e, gapDay(e, DAYS[1], 1000)), /last mark/)
+  assert.throws(() => verifyCloses(e, gapDay(e, DAYS[3], 1000)), /last mark/)
 })

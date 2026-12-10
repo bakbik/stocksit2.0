@@ -916,3 +916,60 @@ export function backfill(prev: Experiment, day: GapDay): Experiment {
   e.journal.sort((a, b) => a.date.localeCompare(b.date))
   return e
 }
+
+// ---------- verifying the last day against the official closes ----------
+
+/**
+ * Bizportal's price history gets a day's official closing prices only the next day; the evening
+ * snapshot reads the latest price, which can differ (a late small trade, a fund page's headline).
+ * The next upload sends the official closes of the last marked day, while the books are still
+ * in that day's state: a differing price is corrected in the mark and in the books' last price,
+ * and a note in that day's journal says what changed. Decisions already taken stay; so do the
+ * review prices the next day's checks compare against. A price the history lacks is kept.
+ */
+export function verifyCloses(prev: Experiment, day: GapDay): { exp: Experiment; fixed: string[] } {
+  const last = prev.marks.at(-1)
+  if (!last || last.date !== day.date) throw new Error(`${day.date} is not the last mark (${last?.date ?? 'none'})`)
+
+  const official = (id: number) => {
+    const p = day.prices[String(id)]
+    return typeof p === 'number' && p > 0 ? p : null
+  }
+  const fixed: string[] = []
+  const seen = new Set<number>()
+  for (const h of [...prev.holdings, ...(prev.weighted?.holdings ?? [])]) {
+    const p = official(h.id)
+    if (seen.has(h.id) || p == null || p === h.lastPrice) continue
+    seen.add(h.id)
+    fixed.push(`${h.name} ${num(h.lastPrice)} ← ${num(p)}`)
+  }
+  for (const k of Object.keys(CONTROLS) as ControlKey[]) {
+    const p = day[k]
+    const c = prev.controls[k]
+    if (p > 0 && c.lastPrice != null && p !== c.lastPrice) fixed.push(`${CONTROLS[k].name} ${num(c.lastPrice)} ← ${num(p)}`)
+  }
+  if (fixed.length === 0) return { exp: prev, fixed }
+
+  const e = structuredClone(prev)
+  for (const b of [e, ...(e.weighted ? [e.weighted] : [])]) for (const h of b.holdings) h.lastPrice = official(h.id) ?? h.lastPrice
+  for (const k of Object.keys(CONTROLS) as ControlKey[]) if (day[k] > 0 && e.controls[k].lastPrice != null) e.controls[k].lastPrice = day[k]
+  const m: Mark = {
+    date: day.date,
+    portfolio: round2(portfolioValue(e)),
+    sp500: round2(controlValue(e.controls.sp500)),
+    ta125: round2(controlValue(e.controls.ta125)),
+    ...(e.weighted && last.weighted != null ? { weighted: round2(portfolioValue(e.weighted)) } : {}),
+  }
+  e.marks[e.marks.length - 1] = m
+
+  const line: JournalLine = {
+    tone: 'note',
+    text: `תיקון למחרת לפי שערי הנעילה הרשמיים של היום (היסטוריית השערים בביזפורטל), שהיו שונים מהשער שנקרא בערב: ${fixed.join(', ')}. השווי בגרף עודכן; ההחלטות של אותו יום לא השתנו.`,
+  }
+  const entry = e.journal.filter((j) => j.date === day.date).at(-1)
+  if (entry) {
+    entry.lines.push(line)
+    if (entry.weighted) entry.weighted.push({ ...line })
+  }
+  return { exp: e, fixed }
+}
