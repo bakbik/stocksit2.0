@@ -57,6 +57,7 @@ owner's Windows PC and uploads the result:
   time on the last trading day, and skipped when the site already has that close.
 - `UPLOAD_SECRET` is the same value in `.env` on the PC and in Vercel's environment variables.
 - `npm run upload -- --dry-run` scrapes without uploading.
+- `npm run backfill -- 2026-12-08 2026-12-09` fills trading days that never reached the site: it reads those days' closing prices from Bizportal's price history and adds a chart mark and a "יום שלא נבדק" journal entry for each (no review, no trades). It refuses a day if anything was traded or paid after it.
 
 ## Run locally
 

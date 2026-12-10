@@ -2,7 +2,7 @@
 // the closing price of the two funds the control groups hold, and the dividend table
 // of every stock in the portfolio.
 import * as cheerio from 'cheerio'
-import { fetchText, toNumber } from './bizportal'
+import { fetchPage, fetchText, toNumber } from './bizportal'
 import { CONTROLS, type CorporateEvent, type Market } from './experiment'
 
 const BASE = 'https://www.bizportal.co.il/'
@@ -62,4 +62,44 @@ export async function fetchMarket(holdings: { id: number; url: string }[]): Prom
     if (t) events[h.id] = t
   })
   return { sp500, ta125, events }
+}
+
+// ---------- price history ----------
+
+const historyUrl = (id: number, page: number) =>
+  `${BASE}ajax/biz_papers_helper.ashx?action=get_paper_yearly_graph&request_type=2&paper_id=${id}&period=1&page_number=${page}`
+
+/**
+ * The "שערים היסטוריים" table's data: `~pages^[{"Date":"09/12/2026","Rate":6153,...}, ...]`,
+ * newest first. Returns date → closing price (agorot) and the number of pages.
+ */
+export function parseHistory(text: string): { closes: Record<string, number>; pages: number } {
+  const m = /^~(\d+)\^(\[[\s\S]*\])\s*$/.exec(text.trim())
+  if (!m) return { closes: {}, pages: 0 }
+  const closes: Record<string, number> = {}
+  for (const row of JSON.parse(m[2]) as { Date?: string; Rate?: number }[]) {
+    const date = row.Date ? isoDate(row.Date) : null
+    if (date && typeof row.Rate === 'number' && row.Rate > 0) closes[date] = row.Rate
+  }
+  return { closes, pages: parseInt(m[1], 10) }
+}
+
+/**
+ * A paper's daily closing prices back to `since` (YYYY-MM-DD), stock or fund alike. The endpoint
+ * answers empty without the session cookie a Bizportal page sets, so one page is loaded first.
+ */
+export async function fetchCloses(ids: number[], since: string): Promise<Record<string, Record<string, number>>> {
+  const { cookie } = await fetchPage(fundUrl(CONTROLS.sp500.id))
+  const out: Record<string, Record<string, number>> = {}
+  for (const id of ids) {
+    const closes: Record<string, number> = {}
+    for (let page = 1; page <= 10; page++) {
+      const { closes: got, pages } = parseHistory(await fetchText(historyUrl(id, page), cookie))
+      Object.assign(closes, got)
+      const dates = Object.keys(got).sort()
+      if (dates.length === 0 || dates[0] <= since || page >= pages) break
+    }
+    out[id] = closes
+  }
+  return out
 }

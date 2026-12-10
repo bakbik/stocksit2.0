@@ -12,7 +12,7 @@ const UA =
 const NUM_QUARTERS = 5
 const NUM_YEARS = 2
 
-async function fetchPage(url: string, cookie?: string, tries = 3): Promise<{ text: string; cookie: string }> {
+export async function fetchPage(url: string, cookie?: string, tries = 3): Promise<{ text: string; cookie: string }> {
   let lastErr: unknown
   for (let attempt = 0; attempt < tries; attempt++) {
     try {

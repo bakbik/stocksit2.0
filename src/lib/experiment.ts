@@ -137,7 +137,7 @@ export interface JournalLine {
 export interface JournalEntry {
   date: string
   takenAt: string
-  kind: 'start' | 'review'
+  kind: 'start' | 'review' | 'gap' // gap: a trading day no snapshot reached, filled in afterwards (see backfill)
   headline: string
   lines: JournalLine[]
   weightedHeadline?: string // the same day in the potential-weighted portfolio
@@ -843,4 +843,76 @@ export function fillOpeningSameDay(prev: Experiment, snap: Snapshot, market: Mar
   }
   mark(e, date)
   return { exp: e, filled: true }
+}
+
+// ---------- backfill ----------
+
+/** One trading day's closing prices, from Bizportal's price history. */
+export interface GapDay {
+  date: string // YYYY-MM-DD
+  prices: Record<string, number> // stock id → closing price, agorot
+  sp500: number // fund closing prices, agorot
+  ta125: number
+}
+
+/**
+ * A trading day no snapshot reached the site (8–9.12.2026: Bizportal blocked the server) gets
+ * a mark at that day's closing prices, so the chart has no hole and each day's change is one
+ * day's change, plus a journal entry that says no review ran. The books are not touched.
+ * The holdings of that day are today's holdings, so this refuses once anything changed after
+ * the day: a trade, or a dividend paid or booked.
+ */
+export function backfill(prev: Experiment, day: GapDay): Experiment {
+  const { date } = day
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`bad date: ${date}`)
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay()
+  if (weekday === 0 || weekday === 6) throw new Error(`${date} is not a trading day`)
+  if (prev.marks.some((m) => m.date === date)) throw new Error(`${date} already has a mark`)
+  const before = prev.marks.filter((m) => m.date < date).at(-1)
+  if (!before || date >= prev.marks.at(-1)!.date) throw new Error(`${date} is not between the first and the last mark`)
+  if (!(day.sp500 > 0) || !(day.ta125 > 0)) throw new Error('missing a fund price')
+
+  const books = [prev, ...(prev.weighted ? [prev.weighted] : [])]
+  const traded = books.flatMap((b) => b.trades).find((t) => t.date > date)
+  if (traded) throw new Error(`a trade on ${traded.date} is after ${date}: that day's holdings are not today's`)
+  const paid = prev.journal.find((j) => j.date > date && [...j.lines, ...(j.weighted ?? [])].some((l) => l.tone === 'income'))
+  if (paid) throw new Error(`dividend income on ${paid.date} is after ${date}`)
+  for (const c of Object.values(prev.controls))
+    if (c.buyDate != null && c.buyDate > date) throw new Error(`a control fund was bought on ${c.buyDate}, after ${date}`)
+
+  const price = (id: number) => {
+    const p = day.prices[String(id)]
+    if (!(p > 0)) throw new Error(`no closing price for stock ${id} on ${date}`)
+    return p
+  }
+  const value = (b: Book) =>
+    b.cash +
+    b.holdings.reduce((sum, h) => sum + (h.units * price(h.id)) / 100, 0) +
+    b.receivables.filter((r) => r.exDate <= date).reduce((sum, r) => sum + r.amount, 0)
+  const fund = (c: ControlPosition, p: number) => c.cash + (c.units * p) / 100
+
+  const e = structuredClone(prev)
+  const m: Mark = {
+    date,
+    portfolio: round2(value(prev)),
+    sp500: round2(fund(prev.controls.sp500, day.sp500)),
+    ta125: round2(fund(prev.controls.ta125, day.ta125)),
+    ...(prev.weighted && before.weighted != null ? { weighted: round2(value(prev.weighted)) } : {}),
+  }
+  e.marks.push(m)
+  e.marks.sort((a, b) => a.date.localeCompare(b.date))
+
+  const headline = 'יום שלא נבדק: הנתונים לא הגיעו לאתר'
+  const lines: JournalLine[] = [
+    {
+      tone: 'note',
+      text: 'ביזפורטל חסם את השרת של האתר, ולכן באותו ערב לא נשמרו נתונים ולא נעשתה בדיקה. השווי בגרף מחושב בדיעבד לפי שערי הנעילה של היום מתוך היסטוריית השערים בביזפורטל, על אותן מניות ואותן כמויות. לא נעשתה אף פעולה.',
+    },
+  ]
+  e.journal.push({
+    date, takenAt: new Date().toISOString(), kind: 'gap', headline, lines,
+    ...(m.weighted != null ? { weightedHeadline: headline, weighted: structuredClone(lines) } : {}),
+  })
+  e.journal.sort((a, b) => a.date.localeCompare(b.date))
+  return e
 }

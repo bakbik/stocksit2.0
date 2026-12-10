@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  RULES, afterClose, allocate, commission, controlValue, fillOpeningSameDay, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
+  RULES, afterClose, allocate, backfill, commission, controlValue, fillOpeningSameDay, israelDate, maxUnits, portfolioValue, potentialWeights, sizeOrders, step,
   type CorporateEvent, type Experiment, type Market,
 } from './experiment'
 import { screenStock } from './screen'
@@ -567,4 +567,54 @@ test('the same-day fill refuses another day, a snapshot before the close, or a p
   assert.equal(fillOpeningSameDay(start(), snap(at(1), base()), market(1)).filled, false)
   assert.equal(fillOpeningSameDay(start(), snap('2026-12-04T10:00:00.000Z', base()), market(0)).filled, false)
   assert.equal(fillOpeningSameDay(run(start(), 1, 1), snap(at(0), base()), market(0)).filled, false)
+})
+
+// ---------- backfill: a trading day no snapshot reached ----------
+
+const gapDay = (e: Experiment, date: string, price: number) => ({
+  date,
+  prices: Object.fromEntries([...e.holdings, ...(e.weighted?.holdings ?? [])].map((h) => [String(h.id), price])),
+  sp500: 26_500,
+  ta125: 4_100,
+})
+
+test('backfill: a missed day gets a mark at its closing prices and a journal entry; the books stay as they are', () => {
+  // filled on day 1, reviewed on day 2, day 3 never arrived, reviewed again on day 4
+  let e = run(start(), 1, 2)
+  e = step(e, snap(at(4), base()), market(4)).exp
+  const before = structuredClone(e)
+  const out = backfill(e, gapDay(e, DAYS[3], 1100))
+
+  assert.deepEqual(out.marks.map((m) => m.date), [DAYS[0], DAYS[1], DAYS[2], DAYS[3], DAYS[4]])
+  const m = out.marks[3]
+  near(m.portfolio, e.cash + e.holdings.reduce((sum, h) => sum + h.units * 11, 0))
+  near(m.weighted!, e.weighted!.cash + e.weighted!.holdings.reduce((sum, h) => sum + h.units * 11, 0))
+  near(m.sp500, e.controls.sp500.cash + e.controls.sp500.units * 265)
+  near(m.ta125, e.controls.ta125.cash + e.controls.ta125.units * 41)
+
+  const j = out.journal.find((x) => x.date === DAYS[3])!
+  assert.equal(j.kind, 'gap')
+  assert.ok(j.weightedHeadline, 'shows on the weighted tab too')
+  assert.deepEqual(out.journal.map((x) => x.date), [...out.journal.map((x) => x.date)].sort())
+
+  // nothing but the mark and the entry changed, and the input was not touched
+  assert.deepEqual(e, before)
+  assert.deepEqual({ ...out, marks: e.marks, journal: e.journal }, e)
+})
+
+test('backfill refuses what it cannot know', () => {
+  let e = run(start(), 1, 2)
+  e = step(e, snap(at(4), base()), market(4)).exp
+  const ok = gapDay(e, DAYS[3], 1100)
+  assert.throws(() => backfill(e, { ...ok, date: DAYS[2] }), /already/) // has a mark
+  assert.throws(() => backfill(e, { ...ok, date: DAYS[5] }), /between/) // after the last mark
+  assert.throws(() => backfill(e, { ...ok, date: '2026-12-05' }), /trading day/) // Saturday
+  const { [String(e.holdings[0].id)]: _, ...short } = ok.prices
+  assert.throws(() => backfill(e, { ...ok, prices: short }), /price/)
+  assert.throws(() => backfill(e, { ...ok, sp500: 0 }), /fund/)
+
+  // the orders filled on day 2, after a missed day 1: the day-1 holdings are not today's
+  let late = start()
+  late = step(late, snap(at(2), base()), market(2)).exp
+  assert.throws(() => backfill(late, gapDay(late, DAYS[1], 1100)), /after/)
 })

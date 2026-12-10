@@ -1,30 +1,23 @@
 // The daily snapshot, uploaded from the owner's PC (scripts/upload.ts). Since 8.12.2026
 // Bizportal's Cloudflare blocks cloud networks (Vercel, GitHub Actions), so the scrape runs
 // on a home connection and only the result comes here. Protected by UPLOAD_SECRET.
-import { timingSafeEqual } from 'crypto'
 import { NextResponse } from 'next/server'
 import type { Market } from '@/lib/experiment'
 import { runExperiment } from '@/lib/experimentRun'
 import { listSnapshots, saveSnapshot } from '@/lib/store'
 import type { Snapshot } from '@/lib/types'
+import { refuseUnlessOwner } from '@/lib/uploadAuth'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
-
-function authorized(request: Request, secret: string): boolean {
-  const got = Buffer.from(request.headers.get('authorization') ?? '')
-  const want = Buffer.from(`Bearer ${secret}`)
-  return got.length === want.length && timingSafeEqual(got, want)
-}
 
 const isSnapshot = (s: unknown): s is Snapshot =>
   !!s && typeof s === 'object' && typeof (s as Snapshot).takenAt === 'string' && !Number.isNaN(Date.parse((s as Snapshot).takenAt)) && Array.isArray((s as Snapshot).stocks)
 const isMarket = (m: unknown): m is Market => !!m && typeof m === 'object' && typeof (m as Market).events === 'object'
 
 export async function POST(request: Request) {
-  const secret = process.env.UPLOAD_SECRET
-  if (!secret) return NextResponse.json({ ok: false, error: 'UPLOAD_SECRET is not set on the server' }, { status: 503 })
-  if (!authorized(request, secret)) return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+  const refused = refuseUnlessOwner(request)
+  if (refused) return refused
 
   let body: { snapshot?: unknown; market?: unknown }
   try {
