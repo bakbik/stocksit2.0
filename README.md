@@ -8,7 +8,9 @@ Daily screen of the Tel Aviv Yeter index (מדד יתר) by the method in
 - `/experiment` — the method put to the test: ₪10,000 on paper following the buy list, against the same sum in the S&P 500 and in TA-125, with a daily journal of every decision
 - `/method` — the method in words, and where it differs from the sheet
 - `/api/export` — CSV in the old `stocking_biz.py` Excel layout plus the screening columns
-- `/api/refresh` — scrape Bizportal and store a snapshot (Vercel Cron, daily 20:00 UTC = 22:00 Israel winter / 23:00 summer, after Bizportal's evening P/E updates)
+- `/api/upload` — the daily snapshot and the experiment's market data, uploaded from the owner's PC (`scripts/upload.ts`); needs `UPLOAD_SECRET`
+- `/api/upload/status` — the last snapshot's time and the stocks the experiment holds, for the uploader
+- `/api/refresh` — scrape Bizportal from the server and store a snapshot; no longer works on Vercel (see below), still useful locally
 
 ## How it works
 
@@ -39,6 +41,23 @@ document: Postgres table `yeter_experiment`, or `.data/experiment.json` locally.
 with an older `version` is replaced by a fresh start. `npm run experiment` runs a step on the
 latest stored snapshot without scraping.
 
+## Daily data: from the owner's PC
+
+Since 8.12.2026 Bizportal's Cloudflare answers cloud networks with HTTP 403: Vercel (AWS) and
+GitHub Actions (Azure) are both blocked, a home connection is not. So the daily scrape runs on the
+owner's Windows PC and uploads the result:
+
+- `scripts/upload.ts` scrapes the index, the two control funds and the holdings' dividend tables,
+  and POSTs `{ snapshot, market }` to `/api/upload` with `Authorization: Bearer $UPLOAD_SECRET`.
+  The site stores the snapshot and runs the experiment's step on it.
+- The Windows scheduled task "Stocksit daily upload" runs `scripts/daily-upload.cmd` at 22:00,
+  and as soon as the PC is back if it was off or asleep then (retries 3 times, 15 minutes apart).
+  Output goes to `.data/upload.log`.
+- A run before the Tel Aviv open or at a weekend sees the last close, so it is dated 22:00 Israel
+  time on the last trading day, and skipped when the site already has that close.
+- `UPLOAD_SECRET` is the same value in `.env` on the PC and in Vercel's environment variables.
+- `npm run upload -- --dry-run` scrapes without uploading.
+
 ## Run locally
 
 ```
@@ -54,4 +73,5 @@ HTTPS scanning (Avast Web Shield) re-signs sites with a root that only Windows t
 ## Environment (Vercel)
 
 - `DATABASE_URL` — Postgres connection string
-- `CRON_SECRET` — optional; when set, `/api/refresh` only answers Vercel Cron
+- `UPLOAD_SECRET` — required for `/api/upload`; the PC's `.env` holds the same value
+- `CRON_SECRET` — optional; when set, `/api/refresh` only answers that bearer token

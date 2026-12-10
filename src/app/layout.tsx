@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import { Nav } from '@/components/Nav'
-import { RefreshButton } from '@/components/RefreshButton'
 import { listSnapshots } from '@/lib/store'
 import { stamp } from '@/lib/format'
 import './globals.css'
@@ -56,14 +55,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   <>
                     עודכן <strong>{stamp(latest)}</strong>
                     <br />
-                    מקור: ביזפורטל
+                    מקור: ביזפורטל, כל ערב מהמחשב בבית
                   </>
                 ) : (
                   'עוד אין נתונים'
                 )}
               </div>
               <div className="rail-actions">
-                <RefreshButton latest={latest ?? null} />
                 {latest && (
                   <a className="rail-btn" href="/api/export" download>
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

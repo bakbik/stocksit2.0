@@ -21,7 +21,7 @@ Not a general market dashboard: it applies one specific, written-down method (P/
 ## Operating Context
 
 - Workflow: shortlist, then research. Scan the buy list sorted by potential → open a stock → verify each screening step and the quarterly/yearly numbers → decide.
-- Data refreshes daily from Bizportal (scraped server-side); snapshots kept for 180 days.
+- Data refreshes daily from Bizportal, scraped on the owner's PC and uploaded (Bizportal blocks cloud servers since December 2026); snapshots kept for 180 days.
 - Owner thinks in the Excel terms: מכפיל רווח, יחס הון למאזן, רווח נקי גלום במחיר המניה, רווח 4 רבעונים, הפרש, הכנסות צפויות, רווח נקי צפוי, פוטנציאל, לקנות.
 - Money values are in thousands of ₪ as Bizportal reports them; prices in agorot.
 
@@ -29,7 +29,7 @@ Not a general market dashboard: it applies one specific, written-down method (P/
 
 - Hebrew interface, right-to-left. Stock names are Hebrew.
 - Public site at stocks.ben-moshe.org, no login, no personal data.
-- Hosted on Vercel (Next.js 16 App Router, Tailwind v4), Postgres for snapshots, daily Vercel Cron.
+- Hosted on Vercel (Next.js 16 App Router, Tailwind v4), Postgres for snapshots; a Windows scheduled task on the owner's PC uploads the daily snapshot.
 - Scope is the Yeter screener and one experiment that tests it: a paper portfolio run by the buy list, compared with the S&P 500 and TA-125 (`/experiment`). No news, real portfolio or watchlist.
 - Undecided: whether to add an Excel/CSV export and a "changes since last snapshot" view later.
 

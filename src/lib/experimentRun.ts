@@ -1,7 +1,8 @@
-// One step of the experiment: fetch the funds' prices and the holdings' dividend tables,
-// apply the rulebook to the snapshot, store the result. Called after every refresh; never
-// throws, so a problem here cannot cost the day's snapshot.
-import { step, type StepAction } from './experiment'
+// One step of the experiment: apply the rulebook to a snapshot and store the result. Called
+// after every snapshot; never throws, so a problem here cannot cost the day's snapshot.
+// The market data (fund prices, the holdings' dividend tables) comes with the snapshot when
+// the owner's PC uploads it (/api/upload); otherwise it is fetched here.
+import { step, type Experiment, type Market, type StepAction } from './experiment'
 import { fetchMarket } from './quotes'
 import { getExperiment, saveExperiment } from './store'
 import type { Snapshot } from './types'
@@ -19,13 +20,19 @@ export async function experimentWaitingToStart(): Promise<boolean> {
   return (await getExperiment().catch(() => null))?.version !== 2
 }
 
-export async function runExperiment(snap: Snapshot): Promise<ExperimentRun> {
+/** The stocks either portfolio holds: their dividend tables are part of the market data a step needs. */
+export function heldIds(exp: Experiment | null): number[] {
+  return exp?.version === 2 ? [...new Set([...exp.holdings, ...(exp.weighted?.holdings ?? [])].map((h) => h.id))] : []
+}
+
+export async function runExperiment(snap: Snapshot, given?: Market): Promise<ExperimentRun> {
   try {
     const prev = await getExperiment()
-    const urls = new Map(snap.stocks.map((s) => [s.id, s.url]))
-    const ids = prev?.version === 2 ? [...new Set([...prev.holdings, ...(prev.weighted?.holdings ?? [])].map((h) => h.id))] : []
-    const held = ids.flatMap((id) => (urls.has(id) ? [{ id, url: urls.get(id)! }] : []))
-    const market = await fetchMarket(held)
+    let market = given
+    if (!market) {
+      const urls = new Map(snap.stocks.map((s) => [s.id, s.url]))
+      market = await fetchMarket(heldIds(prev).flatMap((id) => (urls.has(id) ? [{ id, url: urls.get(id)! }] : [])))
+    }
     const { exp, action } = step(prev, snap, market)
     await saveExperiment(exp)
     const missing = (['sp500', 'ta125'] as const).filter((k) => market[k] == null)
