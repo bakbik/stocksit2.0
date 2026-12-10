@@ -1,0 +1,29 @@
+# Probe: can a GitHub-hosted runner reach Bizportal? (Vercel's servers get HTTP 403 since 8.12.2026.)
+# Fetches a few public pages the daily refresh needs and reports status codes only. No secrets.
+name: bizportal-probe
+on:
+  push:
+    branches: [ci/bizportal-probe]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: curl, the same headers the scraper sends
+        run: |
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+          for p in capitalmarket/indices/indexcomposition/161 capitalmarket/quote/generalview/1082635 capitalmarket/quote/reports/1082635 tradedfund/quote/generalview/1146471; do
+            code=$(curl -s -m 30 -A "$UA" -H 'Accept-Language: he,en;q=0.8' -o page.html -w '%{http_code}' "https://www.bizportal.co.il/$p")
+            echo "$p -> HTTP $code, $(wc -c < page.html) bytes, stock table: $(grep -c tbl_indices_composition page.html), cloudflare block: $(grep -ciE 'Attention Required|Just a moment|error code: 10' page.html)"
+          done
+          curl -s -m 30 https://ipinfo.io/org; echo
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node fetch, as the app does it
+        run: |
+          node -e "
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+          fetch('https://www.bizportal.co.il/capitalmarket/indices/indexcomposition/161',{headers:{'User-Agent':UA,'Accept-Language':'he,en;q=0.8'}})
+            .then(async r=>{const t=await r.text();console.log('node fetch -> HTTP',r.status,t.length,'bytes, table:',t.includes('tbl_indices_composition'))})
+            .catch(e=>{console.log('node fetch failed:',e.message);process.exit(1)})"
